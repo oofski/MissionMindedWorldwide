@@ -12,7 +12,7 @@
 
 import worker from './worker.js';
 import { createRequire } from 'module';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 // The walk-in form's own definition of a complete medical history. The online
@@ -1681,6 +1681,68 @@ async function hubChecks() {
   }
 }
 
+// cloud/migrations/0001_init.sql against the schema the Worker makes for
+// itself on its first request: the same tables, columns, indexes and counter,
+// so a database made from the file is one the Worker takes as it is.
+async function migrationChecks() {
+  const Database = requireApp('better-sqlite3');
+  const sqlFile = readFileSync(new URL('./migrations/0001_init.sql', import.meta.url), 'utf8');
+  const shape = (s) => {
+    const tables = s.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
+    return {
+      tables,
+      columns: tables.map((t) => [t, s.prepare(`PRAGMA table_info(${t})`).all()]),
+      indexes: s.prepare("SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
+        .map((i) => ({ ...i, cols: s.prepare(`PRAGMA index_info(${i.name})`).all().map((c) => c.name) })),
+      counter: s.prepare('SELECT id, v FROM sync_seq ORDER BY id').all(),
+    };
+  };
+  // What the Worker makes on an empty database (a fresh copy of it, as a new
+  // deployment is).
+  const viaWorker = new Database(':memory:');
+  const w1 = await hubMod.loadWorker();
+  const first = await w1.fetch(new Request('https://sync.example.com/v1/pull?since=0&limit=5', { headers: { authorization: 'Bearer ' + CLINIC_KEY } }),
+    { CLINIC_KEY, DB: hubMod.d1(viaWorker) }, {});
+  // What the migration file makes on an empty database.
+  const viaFile = new Database(':memory:');
+  viaFile.exec(sqlFile);
+  const a = shape(viaWorker), b = shape(viaFile);
+  check('migration: cloud/migrations/0001_init.sql makes the same schema the Worker makes for itself — tables, columns, indexes and the delivery counter',
+    first.status === 200 && JSON.stringify(a) === JSON.stringify(b) && JSON.stringify(b.tables) === '["sync_rows","sync_seq"]'
+    && b.indexes.some((i) => i.name === 'idx_sync_seq') && JSON.stringify(b.counter) === '[{"id":1,"v":0}]');
+  // A Worker started on a database made from the file finds it complete: it
+  // runs none of its own schema statements, and a push and a pull work.
+  const ran = [];
+  const d1File = hubMod.d1(viaFile);
+  const watched = { ...d1File, prepare: (sql) => { ran.push(sql); return d1File.prepare(sql); } };
+  const w2 = await hubMod.loadWorker();
+  const pushed = await w2.fetch(new Request('https://sync.example.com/v1/push', { method: 'POST',
+    headers: { authorization: 'Bearer ' + CLINIC_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ device_id: 'mig', rows: [{ entity: 'event', uid: 'evt-mig', event_uid: null, updated_at: '2026-12-01T00:00:00.000Z@m', data: { name: 'Migrated' } }] }) }),
+  { CLINIC_KEY, DB: watched }, {});
+  const pulled = await w2.fetch(new Request('https://sync.example.com/v1/pull?since=0&limit=5', { headers: { authorization: 'Bearer ' + CLINIC_KEY } }), { CLINIC_KEY, DB: watched }, {});
+  const pj = await pulled.json();
+  check('migration: a Worker on a database made from the file runs none of its own CREATE/ALTER statements, and stores and delivers rows from 1',
+    pushed.status === 200 && !ran.some((q) => /^\s*(CREATE|ALTER)\b/i.test(q)) && pj.ok === true && pj.rows.length === 1 && pj.rows[0].uid === 'evt-mig' && pj.cursor === '1');
+  // And the file applied again — or to a database the Worker made and has
+  // used — changes nothing: not the rows, and not the counter, even where it
+  // has moved past the highest row's number.
+  const pushedW = await w1.fetch(new Request('https://sync.example.com/v1/push', { method: 'POST',
+    headers: { authorization: 'Bearer ' + CLINIC_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ device_id: 'mig', rows: [{ entity: 'event', uid: 'evt-w', event_uid: null, updated_at: '2026-12-01T00:00:00.000Z@w', data: { name: 'Worker made' } }] }) }),
+  { CLINIC_KEY, DB: hubMod.d1(viaWorker) }, {});
+  viaFile.prepare('UPDATE sync_seq SET v = v + 5 WHERE id = 1').run();
+  viaWorker.prepare('UPDATE sync_seq SET v = v + 5 WHERE id = 1').run();
+  const before = [shape(viaFile), shape(viaWorker)].map((x) => JSON.stringify(x));
+  viaFile.exec(sqlFile);
+  viaWorker.exec(sqlFile);
+  check('migration: applying the file again, or to a database the Worker made and has used, changes nothing (rows kept, the counter keeps its place)',
+    pushedW.status === 200 && JSON.stringify(shape(viaFile)) === before[0] && JSON.stringify(shape(viaWorker)) === before[1]
+    && JSON.stringify(shape(viaFile).counter) === '[{"id":1,"v":6}]' && JSON.stringify(shape(viaWorker).counter) === '[{"id":1,"v":6}]'
+    && viaFile.prepare('SELECT COUNT(*) AS n FROM sync_rows').get().n === 1 && viaWorker.prepare('SELECT COUNT(*) AS n FROM sync_rows').get().n === 1);
+  viaWorker.close(); viaFile.close();
+}
+
 async function run() {
   await main();
   if (!existsSync(APP_PATH)) {
@@ -1696,6 +1758,7 @@ async function run() {
     await main();
     passLabel = '';
     await hubChecks();
+    await migrationChecks();
   }
   // --- summary ---
   summarised = true;

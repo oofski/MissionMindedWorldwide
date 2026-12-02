@@ -2,13 +2,25 @@ name = "mmw-sync"
 main = "worker.js"
 compatibility_date = "2024-11-01"
 
-# D1 binding. Create the database once with:
-#   wrangler d1 create mmw
-# then paste the returned database_id below (replacing REPLACE_WITH_YOUR_D1_ID).
+# D1 binding: Mission Minded Worldwide's own database, "mmw", in Mission
+# Minded's Cloudflare account. `npx wrangler deploy` from this folder binds it
+# to the Worker as DB.
+#
+# Another clinic deploying by hand from this repository uses its OWN database:
+#   npx wrangler d1 create mmw
+# and puts the database_id that prints in place of the one below. (The app's
+# Admin -> Cloud -> "Set up the sync server" does not read this file: it finds
+# the "mmw" database in the account its token is for, or makes one.)
+#
+# wrangler uses the account it is signed in to; if that login reaches more
+# than one, it asks which. To name the account yourself, set
+# CLOUDFLARE_ACCOUNT_ID first:
+#   macOS / Linux:       CLOUDFLARE_ACCOUNT_ID=<the account's id> npx wrangler deploy
+#   Windows PowerShell:  $env:CLOUDFLARE_ACCOUNT_ID="<the account's id>"; npx wrangler deploy
 [[d1_databases]]
 binding = "DB"
 database_name = "mmw"
-database_id = "REPLACE_WITH_YOUR_D1_ID"
+database_id = "76ed9859-9ca5-4de6-baf6-ea0126cded7d"
 
 # CLINIC_KEY is NOT stored here. It is a secret — set it out-of-band with:
 #   wrangler secret put CLINIC_KEY

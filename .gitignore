@@ -8,3 +8,4 @@ Thumbs.db
 .env
 .cache/
 cloud/node_modules/
+cloud/.wrangler/

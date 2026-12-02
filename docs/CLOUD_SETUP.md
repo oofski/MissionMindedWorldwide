@@ -74,11 +74,19 @@ You never see or type the clinic key: it is inside the **connection code**
 **not kept** on the laptop — delete it in Cloudflare afterwards (**My Profile →
 API Tokens**), or keep it somewhere safe for updating the server later.
 
-- **Already set up?** If the Cloudflare account has the sync server already,
+- **Made the `mmw` database already?** If the Cloudflare account has a D1
+  database named `mmw` — made in the dashboard, empty or not — the app uses
+  that one and never makes a second. It needs no tables: the server makes its
+  own on first use.
+- **Already set up?** If the Cloudflare account has the sync server already
+  (`mmw-sync`, made by the app, in the dashboard or with `wrangler deploy`),
   the app says so instead of replacing it: connect with the connection code
-  from a laptop that is already connected. If no laptop is connected to it any
-  more, the app can give it a **new clinic key** — its database and records
-  are kept, and every laptop connects again with the new code.
+  from a laptop that is already connected. If no laptop is connected to it —
+  or it was deployed by hand and no laptop has its clinic key — the app can
+  give it a **new clinic key**: the database connected to it and its records
+  are kept, and every laptop connects again with the new code. (A Worker made
+  in the dashboard with no database connected as `DB` needs `mmw` connected
+  first — [step 4](#4-connect-the-database-to-the-server) below.)
 - **"This token is not allowed to …"** — the token is missing a permission.
   Make a new one with **Open Cloudflare**, which asks for all three.
 - **For clinic days**, switch the account to **Workers Paid** (see
@@ -172,18 +180,38 @@ stay as they are.
 For someone comfortable with a terminal and Node.js, the project's `cloud/`
 folder is set up for Cloudflare's `wrangler` tool, with the same names:
 
+It needs Node.js 22.12 or later.
+
 ```bash
 cd cloud
 npm install
 npx wrangler login                 # opens a browser to sign in to Cloudflare
-npx wrangler d1 create mmw         # prints a database_id
-#   paste that id into cloud/wrangler.toml in place of REPLACE_WITH_YOUR_D1_ID
+npx wrangler d1 create mmw         # prints a database_id (skip if the account has "mmw" already:
+                                   #   npx wrangler d1 info mmw shows its id)
+#   put that id in cloud/wrangler.toml as database_id
 npx wrangler deploy                # deploys worker.js as "mmw-sync" and prints its address
 npx wrangler secret put CLINIC_KEY # type the clinic key when asked
 ```
 
-The server still creates its own tables on first use, so
-`npm run migrate:remote` is not needed.
+The `database_id` already in `cloud/wrangler.toml` is **Mission Minded
+Worldwide's own** `mmw` database; another clinic replaces it with its own. (The
+app's **Set up the sync server** does not read that file.) If your Cloudflare
+login reaches more than one account, wrangler asks which; to name it yourself,
+set `CLOUDFLARE_ACCOUNT_ID` first — on a Mac
+`CLOUDFLARE_ACCOUNT_ID=<account id> npx wrangler deploy`, in Windows PowerShell
+`$env:CLOUDFLARE_ACCOUNT_ID="<account id>"; npx wrangler deploy`.
+
+The server creates its own tables on first use, so
+`npm run migrate:remote` is not needed. `cloud/migrations/0001_init.sql` makes
+exactly the same tables, for anyone who wants them in place beforehand:
+`npx wrangler d1 migrations apply mmw --remote`. That is for a new database, or
+one a server 1.5.0 or later has made (where it adds only wrangler's own
+`d1_migrations` table); a database from an older server is refused, unchanged,
+and the server brings it up to date itself.
+
+Set up this way, no laptop has a connection code yet: connect the first laptop
+with the address and the clinic key (Part B), or let **Set up the sync server**
+in the app give the server a new clinic key (it keeps the database).
 
 ---
 

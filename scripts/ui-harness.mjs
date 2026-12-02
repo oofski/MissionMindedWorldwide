@@ -5785,10 +5785,14 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
     const tomlName = (/^name\s*=\s*"([^"]+)"/m.exec(toml) || [])[1];
     const tomlDb = (/database_name\s*=\s*"([^"]+)"/.exec(toml) || [])[1];
     const tomlBinding = (/binding\s*=\s*"([^"]+)"/.exec(toml) || [])[1];
+    // The database_id is Mission Minded's own database (a real D1 id, not a
+    // placeholder), and the guide says another clinic puts its own there.
+    const tomlDbId = (/database_id\s*=\s*"([^"]+)"/.exec(toml) || [])[1];
     log(tomlName === 'mmw-sync' && tomlDb === 'mmw' && tomlBinding === 'DB' && healthReal.service === tomlName
-      && ['`' + tomlName + '`', '`' + tomlDb + '`', '`' + tomlBinding + '`', '`CLINIC_KEY`', 'npx wrangler d1 create ' + tomlDb, 'wrangler secret put CLINIC_KEY', 'REPLACE_WITH_YOUR_D1_ID']
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(tomlDbId || '')
+      && ['`' + tomlName + '`', '`' + tomlDb + '`', '`' + tomlBinding + '`', '`CLINIC_KEY`', 'npx wrangler d1 create ' + tomlDb, 'wrangler secret put CLINIC_KEY', '`database_id`', 'another clinic replaces it with its own']
         .every((s) => docs.includes(s)),
-      'cloud guide: the Worker, database, binding and secret it names (dashboard and wrangler) are the ones cloud/wrangler.toml and worker.js use');
+      'cloud guide: the Worker, database, binding and secret it names (dashboard and wrangler) are the ones cloud/wrangler.toml and worker.js use — and its database_id is a real one, which another clinic replaces with its own');
     const healthDoc = (() => { const m = /\/health[\s\S]*?```json\s*([\s\S]*?)```/.exec(docs); try { return m ? JSON.parse(m[1]) : null; } catch (_) { return null; } })();
     log(!!healthDoc && JSON.stringify(Object.keys(healthDoc).sort()) === JSON.stringify(Object.keys(healthReal).sort())
       && ['ok', 'service', 'version', 'seq'].every((k) => healthDoc[k] === healthReal[k]),
@@ -13079,11 +13083,18 @@ const out = {};
   ipc.register(() => ({ webContents: { send: (ch, d) => sent.push([ch, d && d.step]) } }));
   const call = (ch, p) => handlers[ch]({}, p);
   const GOOD = 'good_token-1234567890abcdefXYZ';
-  const cf = { accounts: [{ id: 'acc1', name: 'Sandy Clinic' }], dbs: [], scripts: {}, subdomain: '', taken: 1, deny: new Set(), dnsDown: 0, uploads: 0 };
-  const sqlite = new B(':memory:'); const D1 = hub.d1(sqlite);
+  const cf = { accounts: [{ id: 'acc1', name: 'Sandy Clinic' }], dbs: [], scripts: {}, subdomain: '', taken: 1, deny: new Set(), dnsDown: 0, uploads: 0, creates: 0, hideUntilRefused: false, refusedTaken: 0 };
+  const sqlite = new B(':memory:');
+  // Each D1 database its own SQLite, by its id: the first one bound is
+  // \`sqlite\`, any other starts empty, with no tables, as a new one does.
+  const dbFiles = new Map(); const dbWraps = new Map();
+  const sqliteOf = (id) => { if (!dbFiles.has(id)) dbFiles.set(id, dbFiles.size ? new B(':memory:') : sqlite); return dbFiles.get(id); };
+  const d1Of = (id) => { if (!dbWraps.has(id)) dbWraps.set(id, hub.d1(sqliteOf(id))); return dbWraps.get(id); };
   const workerSrc = fs.readFileSync(path.join(root, 'cloud/worker.js'), 'utf8');
+  // Each deployment a fresh copy of the Worker, as on Cloudflare (so one
+  // deployed on a new, empty database makes its tables there).
   const loaded = new Map();
-  const loadWorker = async (src) => { if (!loaded.has(src)) loaded.set(src, (await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'))).default); return loaded.get(src); };
+  const loadWorker = async (src, gen) => { const k = gen + '|' + src; if (!loaded.has(k)) loaded.set(k, (await import('data:text/javascript;base64,' + Buffer.from(src + '\n// deployment ' + gen + '\n').toString('base64'))).default); return loaded.get(k); };
   const json = (status, o) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json' } });
   const ok = (result) => json(200, { success: true, errors: [], messages: [], result });
   const bad = (status, code, message) => json(status, { success: false, errors: [{ code, message }], messages: [], result: null });
@@ -13094,8 +13105,8 @@ const out = {};
       const s = cf.scripts[name];
       if (cf.dnsDown > 0) { cf.dnsDown--; throw new TypeError('fetch failed'); }
       if (!s || !s.enabled || sub !== cf.subdomain) throw new TypeError('fetch failed');
-      const w = await loadWorker(s.source);
-      return w.fetch(new Request(url, init), { CLINIC_KEY: s.key, DB: D1 }, {});
+      const w = await loadWorker(s.source, s.gen);
+      return w.fetch(new Request(url, init), { CLINIC_KEY: s.key, DB: s.d1 ? d1Of(s.d1.id) : undefined }, {});
     }
     if (u.host !== 'api.cloudflare.com' || !u.pathname.startsWith('/client/v4/')) throw new TypeError('fetch failed');
     const h = init.headers || {};
@@ -13106,8 +13117,13 @@ const out = {};
     let m;
     if ((m = /^\/accounts\/([^/]+)\/d1\/database$/.exec(p))) {
       if (cf.deny.has('d1')) return bad(403, 10000, 'Authentication error');
-      if (method === 'GET') return ok(cf.dbs.filter((d) => !u.searchParams.get('name') || d.name === u.searchParams.get('name')));
-      const body = JSON.parse(init.body); const d = { uuid: 'db-uuid-' + (cf.dbs.length + 1), name: body.name }; cf.dbs.push(d); return ok(d);
+      // The name is a search, as Cloudflare's is: "mmw" finds "mmw-archive" too.
+      // (hideUntilRefused: made by someone else a moment ago — not listed yet,
+      // until a create with its name has been refused.)
+      if (method === 'GET') { if (cf.hideUntilRefused) return ok([]); return ok(cf.dbs.filter((d) => !u.searchParams.get('name') || d.name.includes(u.searchParams.get('name')))); }
+      const body = JSON.parse(init.body);
+      if (cf.dbs.some((d) => d.name === body.name)) { cf.refusedTaken++; cf.hideUntilRefused = false; return bad(400, 7502, 'A database with that name already exists.'); }
+      const d = { uuid: 'db-uuid-' + (cf.dbs.length + 1), name: body.name }; cf.dbs.push(d); cf.creates++; return ok(d);
     }
     if (/^\/accounts\/[^/]+\/workers\/scripts$/.test(p)) return ok(Object.keys(cf.scripts).map((id) => ({ id })));
     if ((m = /^\/accounts\/[^/]+\/workers\/scripts\/([^/]+)$/.exec(p)) && method === 'PUT') {
@@ -13117,7 +13133,7 @@ const out = {};
       const d1 = (meta.bindings || []).find((b) => b.type === 'd1') || (keep.has('d1') ? prev.d1 : null);
       const sec = (meta.bindings || []).find((b) => b.type === 'secret_text' && b.name === 'CLINIC_KEY');
       cf.scripts[m[1]] = { ...prev, source: await file.text(), d1, key: sec ? sec.text : (keep.has('secret_text') ? prev.key : undefined),
-        meta, fileType: file.type, fileName: file.name, query: u.search };
+        meta, fileType: file.type, fileName: file.name, query: u.search, gen: 'upload-' + (cf.uploads + 1) };
       cf.uploads++;
       return ok({ id: m[1] });
     }
@@ -13207,6 +13223,47 @@ const out = {};
   cloud.stop(); const sy8 = await cloud.syncSettled(); cloud.stop(); out.syncAfterUpdate = sy8.ok;
   out.updateBadToken = (await call('cloud:updateServer', { token: 'wrong_token-1234567890abcdefXYZ' })).error;
   out.audit = auditOf();
+
+  // An account where the clinic made the "mmw" database itself, in
+  // Cloudflare's dashboard — empty, no tables — and no server yet (as Mission
+  // Minded's own account is): the setup takes that database and makes no
+  // second one, not misled by another whose name starts the same.
+  db.disconnectCloud();
+  cf.scripts = {};
+  cf.dbs = [{ uuid: 'mmw-archive-uuid', name: 'mmw-archive' }, { uuid: 'mmw-made-by-hand', name: 'mmw' }];
+  let c0 = cf.creates;
+  const rA = await call('cloud:setupServer', { token: GOOD });
+  const sA = cf.scripts['mmw-sync'];
+  db.createPatient(a, { first_name: 'Hana', last_name: 'Handmade', dob: '1981-02-02', phone: '5035550102', demographics: { city: 'Sandy', state: 'OR', emergency_name: 'K', emergency_phone: '5035550103', services: ['dental'] }, medical_history: {}, dental_history: { visit_type: 'cleaning' }, consents: [{ type: 'general', signer_name: 'Hana', signature_png: 'data:image/png;base64,AAAA' }] });
+  cloud.stop(); const syA = await cloud.syncSettled(); cloud.stop();
+  const handDb = sqliteOf('mmw-made-by-hand');
+  out.existingDb = { ok: rA.ok, error: rA.error || '', created: cf.creates - c0, dbs: cf.dbs.map((d) => d.uuid), bound: sA && sA.d1 ? sA.d1.id : null,
+    sent: sA ? sA.meta.bindings.map((x) => x.type + ':' + x.name) : [], sync: syA.ok, syncError: syA.error || '',
+    tables: handDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r) => r.name),
+    hanaThere: handDb.prepare("SELECT COUNT(*) AS n FROM sync_rows WHERE entity = 'patient' AND data LIKE '%Handmade%'").get().n,
+    hanaInOther: sqlite.prepare("SELECT COUNT(*) AS n FROM sync_rows WHERE data LIKE '%Handmade%'").get().n };
+  // Made by someone else at the same moment: Cloudflare says the name is
+  // taken, and the setup takes the one that is there.
+  cf.scripts = {}; cf.hideUntilRefused = true; c0 = cf.creates; const t0 = cf.refusedTaken;
+  const rB = await cfsetup.setupServer({ token: GOOD, waitMs: 0 });
+  cf.hideUntilRefused = false;
+  out.raced = { url: rB.url || '', created: cf.creates - c0, refused: cf.refusedTaken - t0, dbs: cf.dbs.length, bound: cf.scripts['mmw-sync'] && cf.scripts['mmw-sync'].d1 ? cf.scripts['mmw-sync'].d1.id : null };
+  // A server deployed by hand from cloud/wrangler.toml (\`npx wrangler
+  // deploy\`): bound to that database, no clinic key yet. Not overwritten
+  // unasked; asked, it is given a clinic key, keeping its database.
+  db.disconnectCloud();
+  cf.scripts = { 'mmw-sync': { source: workerSrc, gen: 'wrangler', d1: { type: 'd1', name: 'DB', id: 'mmw-made-by-hand' }, key: undefined, enabled: true, meta: { bindings: [] } } };
+  c0 = cf.creates; let u0 = cf.uploads;
+  const rC1 = await call('cloud:setupServer', { token: GOOD });
+  const uploadedUnasked = cf.uploads - u0;
+  const rC2 = await call('cloud:setupServer', { token: GOOD, replaceKey: true });
+  const sC = cf.scripts['mmw-sync'];
+  db.createPatient(a, { first_name: 'Wren', last_name: 'Wrangler', dob: '1982-03-03', phone: '5035550104', demographics: { city: 'Sandy', state: 'OR', emergency_name: 'K', emergency_phone: '5035550105', services: ['dental'] }, medical_history: {}, dental_history: { visit_type: 'cleaning' }, consents: [{ type: 'general', signer_name: 'Wren', signature_png: 'data:image/png;base64,AAAA' }] });
+  cloud.stop(); const syC = await cloud.syncSettled(); cloud.stop();
+  out.handDeployed = { exists: !!(rC1.data && rC1.data.exists), uploadedUnasked, ok: rC2.ok, error: rC2.error || '', created: cf.creates - c0, dbs: cf.dbs.length,
+    bound: sC.d1 ? sC.d1.id : null, keep: sC.meta.keep_bindings || null, hasKey: !!sC.key, connected: db.getSyncMeta().key === sC.key, sync: syC.ok, syncError: syC.error || '',
+    wrenThere: handDb.prepare("SELECT COUNT(*) AS n FROM sync_rows WHERE entity = 'patient' AND data LIKE '%Wrangler%'").get().n };
+  db.disconnectCloud();
   // Not for anyone but an administrator.
   db.createUser(a, { username: 'dana', full_name: 'Dana Desk', role: 'registration', password: 'pw-dana-1' });
   await call('auth:login', { username: 'dana', password: 'pw-dana-1' });
@@ -13273,6 +13330,18 @@ process.stdout.write('\n@@CF@@' + JSON.stringify(out), () => process.exit(0));
       'v0.0.22: setting up and updating the server are in the audit log, and the clinic key is not');
     log(Array.isArray(C.deskRefused) && C.deskRefused.length === 3 && C.deskRefused.every((x) => /permission/.test(x || '')),
       'v0.0.22: only an administrator can set up or update the sync server');
+    const XD = C.existingDb || {};
+    log(XD.ok === true && XD.created === 0 && JSON.stringify(XD.dbs) === '["mmw-archive-uuid","mmw-made-by-hand"]' && XD.bound === 'mmw-made-by-hand'
+      && JSON.stringify(XD.sent) === JSON.stringify(['d1:DB', 'secret_text:CLINIC_KEY']) && XD.sync === true
+      && JSON.stringify(XD.tables) === '["sync_rows","sync_seq"]' && XD.hanaThere === 1 && XD.hanaInOther === 0,
+      'setup: an account whose "mmw" database was made by hand (empty, no tables) and has no server yet — the setup binds that database, makes no second one (and not "mmw-archive"), and the server makes its tables there and syncs' + (XD.error || XD.syncError ? ' — ' + (XD.error || XD.syncError) : ''));
+    const RB = C.raced || {};
+    log(/workers\.dev$/.test(RB.url || '') && RB.created === 0 && RB.refused === 1 && RB.dbs === 2 && RB.bound === 'mmw-made-by-hand',
+      'setup: a database named "mmw" that appears while the setup is making one ("already exists") is the one it takes — no error, no duplicate');
+    const HD = C.handDeployed || {};
+    log(HD.exists === true && HD.uploadedUnasked === 0 && HD.ok === true && HD.created === 0 && HD.dbs === 2 && HD.bound === 'mmw-made-by-hand'
+      && JSON.stringify(HD.keep) === JSON.stringify(['d1']) && HD.hasKey && HD.connected && HD.sync === true && HD.wrenThere === 1,
+      'setup: a server already deployed by hand (wrangler deploy, bound to the mmw database, no clinic key) is not overwritten unasked — asked, it gets a clinic key, keeps its database, and the laptop syncs with it' + (HD.error || HD.syncError ? ' — ' + (HD.error || HD.syncError) : ''));
 
     // On screen.
     const saved22 = { ...window.api };

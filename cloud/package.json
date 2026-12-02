@@ -2,7 +2,7 @@
   "name": "mmw-sync",
   "version": "1.1.0",
   "private": true,
-  "description": "Cloudflare Worker + D1 cloud-sync backend for Caring Hands.",
+  "description": "Cloudflare Worker + D1 cloud-sync backend for Mission Minded Worldwide.",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
