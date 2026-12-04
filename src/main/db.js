@@ -388,13 +388,19 @@ function migrate() {
   // stamp, so an edit to the event made elsewhere (its name, its date) can
   // never reopen registration by being the newer copy of the event. Its uid
   // is the event's ('regswitch:' + event uid), so a switch thrown on any
-  // laptop is the same record everywhere and the latest decision stands.
-  // Synced as 'reg_switch'; the server reads it to close the online form.
+  // laptop is the same record everywhere — the latest decision standing,
+  // except that a reopen never undoes a close it did not know of (see
+  // applyRemoteRows). Synced as 'reg_switch'; the server reads it to close
+  // the online form.
   db.exec(`CREATE TABLE IF NOT EXISTS registration_switches (
     id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
     closed INTEGER NOT NULL DEFAULT 0, note TEXT, changed_by_name TEXT, changed_at TEXT,
     updated_at TEXT, synced_rev TEXT, content_rev TEXT)`);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_switches_uid ON registration_switches(uid)');
+  // Which decision this is (its stamp), and — for a reopen — which close it
+  // undid: what tells a reopen that knew of a close from one that did not.
+  addColumn('registration_switches', 'decided_at', 'TEXT');
+  addColumn('registration_switches', 'reopens', 'TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_registration_switches_event ON registration_switches(event_id)');
   addColumn('triage', 'triaged_by_name', 'TEXT');
   addColumn('triage', 'vitals_by_name', 'TEXT');
@@ -450,6 +456,22 @@ function migrate() {
     setSetting('cloud_cursor', '');
     setSetting('cloud_pending', '[]');
     setSetting('cloud_cursor_heal', 'v1');
+  }
+  // v0.0.25: a build that does not know a kind of synced record skips every
+  // one it pulls, and its cursor goes past them — so a laptop that synced on
+  // 0.0.24 after registration was closed, then updated, never heard of the
+  // switch and kept taking check-ins. When this build knows kinds of record
+  // the laptop's last build did not, it reads the clinic again, once (applying
+  // rows is idempotent). A laptop that has never synced has nothing to re-read.
+  {
+    const known = Object.keys(ENTITY_TABLE).sort().join(',');
+    if (getSetting('sync_entities_seen') !== known) {
+      if ((getSetting('cloud_cursor') || '') !== '') {
+        setSetting('cloud_cursor', '');
+        setSetting('cloud_pending', '[]');
+      }
+      setSetting('sync_entities_seen', known);
+    }
   }
 
   // ONE-TIME SEVERING (v0.0.3). Until now this app shipped a hard-coded sync
@@ -1499,8 +1521,12 @@ function deleteEvent(actor, id, { force } = {}) {
       if (r.uid) recordTombstone(r.uid, 'survey_tally', e.uid);
     }
     db.prepare('DELETE FROM survey_tallies WHERE event_id = ?').run(id);
-    for (const r of db.prepare('SELECT uid FROM registration_switches WHERE event_id = ?').all(id)) {
-      if (r.uid) recordTombstone(r.uid, 'reg_switch', e.uid);
+    // Not for the shipped placeholder event: its uid is the same on every
+    // laptop, so its switch's deletion would delete the real clinic's.
+    if (!placeholder) {
+      for (const r of db.prepare('SELECT uid FROM registration_switches WHERE event_id = ?').all(id)) {
+        if (r.uid) recordTombstone(r.uid, 'reg_switch', e.uid);
+      }
     }
     db.prepare('DELETE FROM registration_switches WHERE event_id = ?').run(id);
     if (!placeholder) recordTombstone(e.uid, 'event', null);
@@ -1556,9 +1582,12 @@ function registrationState(eventId) {
 function setRegistrationClosed(actor, eventId, { closed, note } = {}) {
   const e = db.prepare('SELECT id, uid, name FROM events WHERE id = ?').get(Number(eventId));
   if (!e) throw new Error('Event not found.');
-  const shut = !!closed;
-  const text = String(note == null ? '' : note).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (text.length > REG_NOTE_MAX) throw new Error(`Keep the message to patients under ${REG_NOTE_MAX} characters.`);
+  const shut = closed === true || closed === 1 || closed === '1';
+  // Plain text: no control characters, no invisible or direction-changing
+  // ones (it is shown to patients, at the kiosk and on the online form).
+  const text = String(note == null ? '' : note)
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text.length > REG_NOTE_MAX) throw new Error(`Keep the message to patients to ${REG_NOTE_MAX} characters or fewer.`);
   const by = actor ? (actor.full_name || actor.username || '') : '';
   const at = now();
   db.transaction(() => {
@@ -1566,17 +1595,32 @@ function setRegistrationClosed(actor, eventId, { closed, note } = {}) {
     let evUid = e.uid;
     if (!evUid) { evUid = crypto.randomUUID(); db.prepare('UPDATE events SET uid = ? WHERE id = ?').run(evUid, e.id); }
     const uid = regSwitchUid(evUid);
-    const here = db.prepare('SELECT id FROM registration_switches WHERE uid = ?').get(uid);
+    const here = db.prepare('SELECT * FROM registration_switches WHERE uid = ?').get(uid);
+    // Stamped now, when it is decided — not at the next sync, which for a
+    // laptop in Offline mode can be much later, and would let this older
+    // decision outrank one made since on another laptop. Above the copy it
+    // changed, whatever this laptop's clock says (stampAbove).
+    let stamp = stampNow();
+    if (here && here.updated_at && String(stamp) <= String(here.updated_at)) stamp = stampAbove(here.updated_at);
+    // A reopen names the close it undoes (applyRemoteRows: a reopen that did
+    // not know of a close never undoes it). A close names nothing.
+    const reopens = shut ? '' : (here ? (Number(here.closed) === 1 ? (here.decided_at || '') : (here.reopens || '')) : '');
     if (here) {
-      db.prepare('UPDATE registration_switches SET event_id = ?, closed = ?, note = ?, changed_by_name = ?, changed_at = ? WHERE id = ?')
-        .run(e.id, shut ? 1 : 0, shut ? text : '', by, at, here.id);
+      db.prepare('UPDATE registration_switches SET event_id = ?, closed = ?, note = ?, changed_by_name = ?, changed_at = ?, decided_at = ?, reopens = ? WHERE id = ?')
+        .run(e.id, shut ? 1 : 0, shut ? text : '', by, at, stamp, reopens, here.id);
     } else {
-      db.prepare('INSERT INTO registration_switches (uid, event_id, closed, note, changed_by_name, changed_at) VALUES (?,?,?,?,?,?)')
-        .run(uid, e.id, shut ? 1 : 0, shut ? text : '', by, at);
+      db.prepare('INSERT INTO registration_switches (uid, event_id, closed, note, changed_by_name, changed_at, decided_at, reopens) VALUES (?,?,?,?,?,?,?,?)')
+        .run(uid, e.id, shut ? 1 : 0, shut ? text : '', by, at, stamp, reopens);
     }
-    // A switch thrown again after its clinic was deleted and restored.
-    db.prepare('DELETE FROM tombstones WHERE uid = ?').run(uid);
+    const row = db.prepare('SELECT * FROM registration_switches WHERE uid = ?').get(uid);
+    db.prepare('UPDATE registration_switches SET updated_at = ?, content_rev = ? WHERE id = ?').run(stamp, sig(buildData('reg_switch', row)), row.id);
+    // A switch whose clinic was deleted (here, or on a laptop this one heard
+    // from) and restored, or one this laptop has never had: the server keeps
+    // a deletion for good unless the row says it is a deliberate revival.
+    const wasDeleted = db.prepare('DELETE FROM tombstones WHERE uid = ?').run(uid).changes > 0;
+    if (wasDeleted || !here) db.prepare('INSERT INTO undeletes (uid, created_at) VALUES (?, ?) ON CONFLICT(uid) DO NOTHING').run(uid, now());
   })();
+  persistStamp();
   audit(actor, shut ? 'registration.close' : 'registration.open', 'event', e.id, e.name + (shut && text ? ' — ' + text : ''));
   return registrationState(e.id);
 }
@@ -4835,7 +4879,7 @@ const SYNC_COLS = {
   survey_tally: ['device', 'responses', 'counts'],
   // v0.0.25: registration closed (1) or open (0) for the event, an optional
   // message for patients, and who changed it when (shown on every laptop).
-  reg_switch: ['closed', 'note', 'changed_by_name', 'changed_at'],
+  reg_switch: ['closed', 'note', 'changed_by_name', 'changed_at', 'decided_at', 'reopens'],
   // v0.0.24: an account signed in on a laptop (see notePresence).
   presence: ['user_uid', 'device', 'computer', 'signed_in_at', 'last_seen', 'signed_out_at'],
   // Supplies. An item is clinic-wide (no parent); a movement is event-scoped so
@@ -5010,6 +5054,16 @@ function localIdByUid(table, uid) { if (!uid) return null; const r = db.prepare(
 function justAbove(stamp) {
   return String(stamp) + '~' + (getSetting('cloud_device_id') || '0');
 }
+// The same promise for a row changed after seeing `stamp` (v0.0.25), at a
+// fixed length: the millisecond after it, then this device. Appending to it
+// every time instead made the stamp of a switch thrown back and forth grow
+// without end once its copy's clock ran ahead of this laptop's.
+function stampAbove(stamp) {
+  const t = Date.parse(String(stamp).slice(0, 24));
+  if (isNaN(t)) return justAbove(stamp);
+  const s = new Date(t + 1).toISOString() + '@' + (getSetting('cloud_device_id') || '0');
+  return s > String(stamp) ? s : justAbove(stamp);
+}
 
 // Build the ordered, stable payload object for a row (denormalizing names).
 function buildData(entity, row) {
@@ -5131,7 +5185,7 @@ function collectSyncRows(max = 400, maxBytes = PUSH_BYTES) {
           // it holds, so the change outranks it whatever this laptop's clock
           // says: closed here after a reopen from a laptop whose clock runs
           // ahead, the older-looking stamp lost, and the close undid itself.
-          if (entity === 'reg_switch' && row.updated_at && String(updatedAt) <= String(row.updated_at)) updatedAt = justAbove(row.updated_at);
+          if (entity === 'reg_switch' && row.updated_at && String(updatedAt) <= String(row.updated_at)) updatedAt = stampAbove(row.updated_at);
           db.prepare(`UPDATE ${table} SET updated_at = ?, content_rev = ? WHERE id = ?`).run(updatedAt, s, row.id);
         }
       }
@@ -5234,7 +5288,7 @@ function applyRemoteRows(remoteRows) {
     const prev = liveStamp.get(r.uid);
     if (prev == null || String(r.updated_at) > String(prev)) liveStamp.set(r.uid, r.updated_at);
   }
-  let applied = 0, skipped = 0, deferred = 0, deleted = 0;
+  let applied = 0, skipped = 0, deferred = 0, deleted = 0, pushBack = 0;
   const deferredRows = [];
   const applyOne = (env) => {
     const entity = env.entity, table = ENTITY_TABLE[entity];
@@ -5364,6 +5418,27 @@ function applyRemoteRows(remoteRows) {
     if (entity === 'survey_tally' && existing && env.data) {
       const mine = db.prepare('SELECT responses FROM survey_tallies WHERE id = ?').get(existing.id);
       if (mine && (Number(mine.responses) || 0) > (Number(env.data.responses) || 0)) { skipped++; return; }
+    }
+    // v0.0.25: the registration switch leans to closed. Two administrators who
+    // changed it without hearing of each other's change were ordered by their
+    // laptops' clocks — a reopen from a laptop whose clock ran ahead undid a
+    // close made after it, and registration opened again with nobody choosing
+    // that. Now a reopen undoes a close only if it names that close (it was
+    // made on a laptop that had it); otherwise the close stands, and goes back
+    // out above the reopen, so every laptop and the server end up closed and
+    // an administrator, seeing it, reopens it knowingly. A close is undone
+    // only by the reopen that names it.
+    if (entity === 'reg_switch' && existing && env.data) {
+      const mine = db.prepare('SELECT * FROM registration_switches WHERE id = ?').get(existing.id);
+      const inClosed = env.data.closed === 1 || env.data.closed === true || env.data.closed === '1';
+      const myClosed = Number(mine.closed) === 1;
+      const keepMine = (myClosed && !inClosed && String(env.data.reopens || '') !== String(mine.decided_at || ''))
+        || (!myClosed && inClosed && !!mine.reopens && String(mine.reopens) === String(env.data.decided_at || ''));
+      if (keepMine) {
+        db.prepare('UPDATE registration_switches SET updated_at = ?, content_rev = ?, synced_rev = NULL WHERE id = ?')
+          .run(stampAbove(env.updated_at), sig(buildData('reg_switch', mine)), mine.id);
+        pushBack++; skipped++; return;
+      }
     }
     // Rebuild an ordered data object so the applied sig matches the origin's.
     const data = {};
@@ -5542,7 +5617,9 @@ function applyRemoteRows(remoteRows) {
   // (cloud.js) holds the sync cursor back so they are re-pulled, never lost.
   // Deletions are reported separately so a caller (and the user-facing toast)
   // can say "brought in" and "removed" honestly instead of lumping them together.
-  return { applied, skipped, deferred, deleted, deferredRows };
+  // pushBack: rows kept here over the copy that arrived, to be sent back out
+  // (the registration switch's close, above a reopen that never knew of it).
+  return { applied, skipped, deferred, deleted, deferredRows, pushBack };
 }
 
 // Cloud config/state lives in the settings table under a cloud_ prefix.
@@ -5685,6 +5762,7 @@ function markAllUnsent({ sameServer = false, relay = false } = {}) {
     }
     if (!sameServer) {
       db.prepare('DELETE FROM tombstones WHERE uid = ?').run(DEFAULT_EVENT_UID);
+      db.prepare('DELETE FROM tombstones WHERE uid = ?').run(regSwitchUid(DEFAULT_EVENT_UID));
       db.prepare("UPDATE tombstones SET synced_rev = 'held' WHERE uid = ?").run(DEFAULT_ADMIN_UID);
     }
     if (!relay) db.prepare("DELETE FROM tombstones WHERE synced_rev = 'received'").run();

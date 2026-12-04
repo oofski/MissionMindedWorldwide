@@ -84,8 +84,8 @@ export function renderKiosk(ctx) {
   // administrator's message, and nothing to fill in.
   const CLOSED_TEXT = {
     en: ['Registration is closed', 'We are not taking new patients right now. Please see the front desk.'],
-    es: ['La inscripción está cerrada', 'En este momento no estamos recibiendo pacientes nuevos. Por favor, acuda a la recepción.'],
-    ru: ['Регистрация закрыта', 'Сейчас мы не принимаем новых пациентов. Пожалуйста, обратитесь на стойку регистрации.'],
+    es: ['El registro está cerrado', 'En este momento no estamos recibiendo pacientes nuevos. Por favor, acuda a la recepción.'],
+    ru: ['Регистрация закрыта', 'Сейчас мы не принимаем новых пациентов. Пожалуйста, подойдите к стойке регистрации.'],
   };
   function renderClosed(note) {
     stopSpeaking();

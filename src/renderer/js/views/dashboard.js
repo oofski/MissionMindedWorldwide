@@ -5,7 +5,7 @@ import { store } from '../store.js';
 import { icon } from '../icons.js';
 import { STATUS_LABELS } from '../../i18n/dentalLists.js';
 import { openPatientInfo } from '../components/patientHistory.js';
-import { checkinButton, regSwitchButton, regClosedBanner } from '../components/registrationSwitch.js';
+import { checkinButton, regSwitchButton, regClosedBanner, registrationClosed, CLOSED_TOAST } from '../components/registrationSwitch.js';
 
 // The clinic pipeline as visual columns — where every patient physically is,
 // live. Computed from each patient's status + route + whether vitals are in.
@@ -253,9 +253,11 @@ export function renderDashboard(ctx) {
                 el('div', { class: 'subtle small' }, [`${p.dob ? 'DOB ' + p.dob + ' · ' : ''}${p.event_name || ''}`]),
               ]),
               el('button', { class: 'btn btn--primary btn--sm', onClick: async (ev) => {
-                ev.currentTarget.disabled = true;
+                // Kept before the await: currentTarget is null once the event is over.
+                const btn = ev.currentTarget;
+                btn.disabled = true;
                 try { const np = await api.newVisit(p.id); ctx.toast(`New visit started for ${np.first_name} ${np.last_name}`, 'success'); done(true); load(); }
-                catch (err) { ctx.toast(err.message, 'error'); ev.currentTarget.disabled = false; }
+                catch (err) { ctx.toast(err.message, 'error'); btn.disabled = false; }
               } }, ['Start new visit']),
             ]));
           });
@@ -344,7 +346,9 @@ export function renderDashboard(ctx) {
           checkinButton(event, ctx, t('dash.startCheckin')),
           regSwitchButton(event, { onChanged: load, closeOnly: true }),
           can('admin', 'registration', 'triage', 'emt', 'doctor')
-            ? el('button', { class: 'btn btn--ghost', title: 'Look up a patient who has been seen before and start a new visit', onClick: () => returningPatient() }, [icon('search', { size: 15 }), 'Returning patient']) : null,
+            ? el('button', { class: 'btn btn--ghost reg-returning', title: 'Look up a patient who has been seen before and start a new visit',
+              // v0.0.25: no new visit while registration is closed — said here, not after the search.
+              onClick: () => (registrationClosed(event) ? ctx.toast(CLOSED_TOAST, 'error') : returningPatient()) }, [icon('search', { size: 15 }), 'Returning patient']) : null,
           el('button', { class: 'btn btn--ghost btn--sm', onClick: load }, [icon('refresh', { size: 15 }), 'Refresh']),
         ]),
       ]),

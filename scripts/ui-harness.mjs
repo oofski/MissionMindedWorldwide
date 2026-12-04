@@ -83,6 +83,8 @@ window.HTMLElement.prototype.scrollIntoView = function () {};
 // ---- mock window.api delegating to the real db, ENFORCING the IPC permission
 // matrix (mirrors src/main/ipc.js) so permission regressions are caught here. ----
 let currentUser = null;
+// app.js's cloud:changed listeners, to fire as a sync would (v0.0.25).
+const cloudChangedCbs = [];
 const PERMS = {
   'usersList': ['admin'], 'usersCreate': ['admin'], 'usersUpdate': ['admin'], 'usersDelete': ['admin'],
   'usersClearEventStaff': ['admin'],
@@ -153,7 +155,12 @@ window.api = {
   usersClearEventStaff: okWrap((eventId) => db.clearEventStaff(currentUser, eventId), 'usersClearEventStaff'),
   eventsList: okWrap(() => db.listEvents()),
   // Mirrors ipc.js: with whether registration is open (v0.0.25).
-  eventsActive: okWrap(() => { const ev = db.getActiveEvent(); return ev ? { ...ev, registration: db.registrationState(ev.id) } : null; }),
+  eventsActive: okWrap(() => {
+    const ev = db.getActiveEvent();
+    if (!ev) return null;
+    const st = db.registrationState(ev.id);
+    return { ...ev, registration: currentUser ? st : { closed: st.closed, note: st.note } };
+  }),
   eventsCreate: okWrap((p) => db.createEvent(currentUser, p), 'eventsCreate'),
   eventsUpdate: okWrap(({ id, ...r }) => db.updateEvent(currentUser, id, r), 'eventsUpdate'),
   eventsSetActive: okWrap((id) => db.setActiveEvent(currentUser, id), 'eventsSetActive'),
@@ -249,7 +256,7 @@ window.api = {
   cloudConfig: async () => ({ ok: true, data: { enabled: true, mode: 'online', online: true, url: 'https://example.invalid/mmw-sync', hasKey: true, configured: true } }),
   cloudTest: async () => ({ ok: true, data: { service: 'mmw-sync', version: '1.1.0' } }),
   cloudSyncNow: async () => ({ ok: true, data: { ok: true, pushed: 0, pulled: 0, applied: 0 } }),
-  onCloudChanged: () => () => {},
+  onCloudChanged: (cb) => { cloudChangedCbs.push(cb); return () => {}; },
 };
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -339,6 +346,18 @@ async function main() {
   enCard.click();
   await tick();
   log(!!$('.kiosk-body'), 'wizard renders after language choice');
+  // v0.0.25: something syncing in from another station while a staff member
+  // runs the kiosk does not throw the patient out of the form (the switch
+  // closing registration syncs in exactly like that).
+  {
+    const { store: storeK0 } = await import('../src/renderer/js/store.js');
+    storeK0.setUser({ id: 1, username: 'admin', full_name: 'Admin', role: 'admin' });
+    cloudChangedCbs.forEach((cb) => cb({ at: new Date().toISOString() }));
+    await tick(); await tick();
+    const stillKiosk = !!$('.kiosk-body') && cloudChangedCbs.length > 0;
+    storeK0.setUser(null);
+    log(stillKiosk, 'v0.0.25: a sync arriving while the check-in kiosk is open does not replace it with the dashboard — a patient mid-form stays on the form');
+  }
 
   // Step: Demographics — fill name + a couple fields
   let inputs = $all('.kiosk-body input');
@@ -5556,7 +5575,7 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       try { db.startVisitFromExisting(currentUser, kim.id); } catch (e) { visitErr = e.message; }
       const moved = db.importPatientFromPortable(currentUser, { first_name: 'Usb', last_name: 'Carried', dob: '1985-05-05', language: 'en', demographics: {}, medical_history: {}, dental_history: {}, consents: GEN });
       try { db.confirmArrival(currentUser, kim.id, { route: 'hygienist' }); } catch (e) { arrErr = e.message; }
-      log(stOpen.closed === false && /under 200/.test(tooLong) && stClosed.closed === true && stClosed.note === 'Full for today' && !!stClosed.changed_by_name && !!stClosed.changed_at
+      log(stOpen.closed === false && /200 characters or fewer/.test(tooLong) && stClosed.closed === true && stClosed.note === 'Full for today' && !!stClosed.changed_by_name && !!stClosed.changed_at
         && /^Registration is closed for this clinic \(Full for today\)\. No new check-ins or visits/.test(newErr) && /Reopen registration/.test(newErr)
         && /^Registration is closed/.test(visitErr) && db.listPatients({}).filter((p) => p.last_name === 'Comer').length === 0,
         'v0.0.25 registration switch: closed, no new check-in and no new visit can be made — refused in the app itself, saying how to reopen' + (newErr ? '' : ' — not refused'));
@@ -5591,8 +5610,11 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
         'v0.0.25 registration switch: a newer copy of the event from another laptop (its location changed) does not reopen registration');
       // Another laptop reopens it — the clinic network or the internet server
       // brings it here, and this laptop takes check-ins again.
-      const peerSw = (closed, at, note = '') => ({ entity: 'reg_switch', uid: 'regswitch:' + evKUid, event_uid: evKUid, patient_uid: null, deleted: 0, updated_at: at,
-        data: { closed, note, changed_by_name: 'Peer Admin', changed_at: at.slice(0, 24) } });
+      // Another laptop's switch. A reopen names the close it undoes — by
+      // default the one this laptop holds, as a laptop that had heard of it would.
+      const localDecided = () => (rawK('SELECT decided_at FROM registration_switches WHERE event_id = ?', evK.id)[0] || {}).decided_at || '';
+      const peerSw = (closed, at, note = '', { reopens } = {}) => ({ entity: 'reg_switch', uid: 'regswitch:' + evKUid, event_uid: evKUid, patient_uid: null, deleted: 0, updated_at: at,
+        data: { closed, note, changed_by_name: 'Peer Admin', changed_at: at.slice(0, 24), decided_at: at, reopens: closed ? '' : (reopens === undefined ? localDecided() : reopens) } });
       const appliedOpen = db.applyRemoteRows([peerSw(0, '2099-03-02T00:00:00.000Z@peer')]);
       let afterOpen = null; try { afterOpen = newPt('After', 'Reopen'); } catch (_) { afterOpen = null; }
       const staleClose = db.applyRemoteRows([peerSw(1, '2026-01-01T00:00:00.000Z@old', 'stale')]);
@@ -5602,8 +5624,8 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       // other's: the close still outranks the reopen it was made after.
       db.setRegistrationClosed(currentUser, evK.id, { closed: true, note: '' });
       const skewRow = db.collectSyncRows(5000).rows.find((r) => r.entity === 'reg_switch');
-      log(!!skewRow && skewRow.data.closed === 1 && skewRow.updated_at > '2099-03-02T00:00:00.000Z@peer' && skewRow.updated_at.startsWith('2099-03-02T00:00:00.000Z@peer'),
-        'v0.0.25 registration switch: closed after a reopen stamped by a laptop whose clock runs ahead, the close still wins — it is stamped just above what it changed');
+      log(!!skewRow && skewRow.data.closed === 1 && skewRow.updated_at > '2099-03-02T00:00:00.000Z@peer' && skewRow.updated_at.startsWith('2099-03-02T00:00:00.001Z@'),
+        'v0.0.25 registration switch: closed after a reopen stamped by a laptop whose clock runs ahead, the close still wins — stamped the millisecond after what it changed (a fixed length, never growing)');
       // Closed on another laptop (a peer, offline from the internet, on the
       // clinic network): refused here too once it arrives.
       db.setRegistrationClosed(currentUser, evK.id, { closed: false });
@@ -5612,6 +5634,44 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       let peerClosedErr = ''; try { newPt('Too', 'Late'); } catch (e) { peerClosedErr = e.message; }
       log(/^Registration is closed for this clinic \(Closed at the front desk\)/.test(peerClosedErr),
         'v0.0.25 registration switch: closed on another laptop, check-in here is refused as soon as that syncs in');
+      // Two administrators who had not heard of each other's change: it stays
+      // closed, whatever the clocks say. Closed here; a reopen from a laptop
+      // whose clock runs ahead, which never had this close, arrives later.
+      db.setRegistrationClosed(currentUser, evK.id, { closed: true, note: 'Closed here' });
+      const myDecision = localDecided();
+      db.collectSyncRows(5000);
+      const blindReopen = db.applyRemoteRows([peerSw(0, '2099-04-05T00:00:00.000Z@fastclock', '', { reopens: '2099-04-01T00:00:00.000Z@peer' })]);
+      const afterBlind = db.registrationState(evK.id);
+      const pushBack = db.collectSyncRows(5000).rows.find((r) => r.entity === 'reg_switch');
+      log(blindReopen.applied === 0 && afterBlind.closed === true && afterBlind.note === 'Closed here'
+        && !!pushBack && pushBack.data.closed === 1 && pushBack.data.decided_at === myDecision && pushBack.updated_at > '2099-04-05T00:00:00.000Z@fastclock',
+        'v0.0.25 registration switch: a reopen made without knowing of a close does not undo it, whatever its clock says — the close stands and goes back out above it');
+      // The other way round: open here (a reopen of an old close); a close
+      // arriving that this reopen never knew of closes it.
+      const knowingReopen = db.applyRemoteRows([peerSw(0, '2099-04-06T00:00:00.000Z@peer')]);
+      const openNow = db.registrationState(evK.id).closed === false;
+      const blindClose = db.applyRemoteRows([peerSw(1, '2099-04-07T00:00:00.000Z@other', 'Closed elsewhere')]);
+      log(knowingReopen.applied === 1 && openNow && blindClose.applied === 1 && db.registrationState(evK.id).closed === true,
+        'v0.0.25 registration switch: a reopen that names the close undoes it; a close this laptop\'s reopen never knew of closes it again');
+      db.applyRemoteRows([peerSw(0, '2099-04-08T00:00:00.000Z@peer')]);
+
+      // Stamped when it is decided, not at the next sync: a laptop in Offline
+      // mode that closes, then reconnects later, does not outrank a decision
+      // made elsewhere in between.
+      db.collectSyncRows(5000);
+      const tBefore = new Date().toISOString();
+      db.setRegistrationClosed(currentUser, evK.id, { closed: false });
+      const rowNow = rawK('SELECT updated_at, content_rev FROM registration_switches WHERE event_id = ?', evK.id)[0];
+      await new Promise((r) => setTimeout(r, 15));
+      const laterPush = db.collectSyncRows(5000).rows.find((r) => r.entity === 'reg_switch');
+      log(!!rowNow.updated_at && String(rowNow.updated_at).slice(0, 24) >= tBefore.slice(0, 24) && !!laterPush && laterPush.updated_at === rowNow.updated_at,
+        'v0.0.25 registration switch: a change is stamped when it is made, and goes with that stamp whenever the laptop next syncs');
+      db.setRegistrationClosed(currentUser, evK.id, { closed: true, note: 'Lunch \u202e\u200b break\u0085' });
+      const cleanNote = db.registrationState(evK.id).note;
+      let strClosed = null;
+      db.setRegistrationClosed(currentUser, evK.id, { closed: 'false' }); strClosed = db.registrationState(evK.id).closed;
+      log(cleanNote === 'Lunch break' && strClosed === false,
+        'v0.0.25 registration switch: the message to patients is plain text (no invisible or direction-changing characters), and only a real "closed" closes');
 
       /* the screens */
       currentUser = signInAdmin(); storeB.setUser(currentUser);
@@ -5631,6 +5691,25 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
         && stUi.closed === true && stUi.note === 'We are full today',
         'v0.0.25 registration switch: Close registration says what it does — every laptop, the online form, pre-registered patients still confirmed, offline laptops when they connect — and closes it with the message');
       dashK.remove();
+      // What it says about the online form depends on where this laptop syncs.
+      const statusWas = window.api.cloudStatus;
+      const dialogText = async (st) => {
+        window.api.cloudStatus = async () => ({ ok: true, data: st });
+        const { closeRegistration } = await import('../src/renderer/js/components/registrationSwitch.js');
+        const pending = closeRegistration({ id: evK.id, name: 'Switch Clinic' });
+        await settle();
+        const ov = Array.from(document.querySelectorAll('.modal-overlay')).pop();
+        const text = ov ? (ov.querySelector('.reg-online') || {}).textContent || '' : '';
+        if (ov) Array.from(ov.querySelectorAll('button')).find((b) => /^Cancel$/.test(b.textContent.trim())).click();
+        await pending;
+        return text;
+      };
+      const onLan = await dialogText({ configured: true, kind: 'lan' });
+      const onNet = await dialogText({ configured: true, kind: 'internet' });
+      const onNone = await dialogText({ configured: false });
+      window.api.cloudStatus = statusWas;
+      log(/clinic network, which has no online form/.test(onLan) && /1\.10\.0 or later/.test(onNet) && /not connected to a sync server/.test(onNone),
+        'v0.0.25 registration switch: the dialog says what happens to the online form from where this laptop syncs — internet server (1.10.0), clinic network (no form there), or no server');
       const dashK2 = await view('dashboard.js', 'renderDashboard');
       const bannerK = dashK2.querySelector('.reg-closed-banner');
       const closedBtn = dashK2.querySelector('.reg-checkin');
@@ -5640,6 +5719,15 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
         && closedBtn.classList.contains('is-closed') && /Registration closed/.test(closedBtn.textContent) && navB !== 'kiosk'
         && toastTexts().some((m) => /Registration is closed for this clinic/.test(m)),
         'v0.0.25 registration switch: while closed, the dashboard says so with the message and Reopen, and Start patient check-in says why it will not open');
+      const toastsBefore = toastsB.length;
+      const lookupsBefore = document.querySelectorAll('.lookup-results').length;
+      const retBtn = dashK2.querySelector('.reg-returning');
+      if (retBtn) retBtn.click();
+      await settle();
+      const newToasts = toastsB.slice(toastsBefore);
+      log(!!retBtn && document.querySelectorAll('.lookup-results').length === lookupsBefore && newToasts.some((m) => /no new check-ins or visits/.test(m)),
+        'v0.0.25 registration switch: while closed, Returning patient says so at once instead of searching first'
+        + (retBtn ? '' : ' — no button') + ` (toasts: ${JSON.stringify(newToasts)}, lookups ${lookupsBefore} → ${document.querySelectorAll('.lookup-results').length})`);
       dashK2.remove();
       // The front desk: told, with no switch of its own.
       currentUser = reggie; storeB.setUser(reggie);
@@ -5652,7 +5740,7 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       const { renderKiosk: kioskK } = await import('../src/renderer/js/views/kiosk.js');
       const kskK = kioskK(ctxB); document.body.append(kskK); await settle(16);
       const kClosed = kskK.querySelector('.kiosk-closed');
-      log(!!kClosed && /Registration is closed/.test(kClosed.textContent) && /La inscripción está cerrada/.test(kClosed.textContent) && /We are full today/.test(kClosed.textContent)
+      log(!!kClosed && /Registration is closed/.test(kClosed.textContent) && /El registro está cerrado/.test(kClosed.textContent) && /We are full today/.test(kClosed.textContent)
         && !kskK.querySelector('.lang-card') && !kskK.querySelector('input'),
         'v0.0.25 registration switch: the check-in kiosk shows registration is closed (English and Spanish, with the message) and nothing to fill in');
       navB = null; kClosed.querySelector('.kiosk-closed-done').click(); await settle();
@@ -5685,12 +5773,78 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
         'v0.0.25 registration switch: Reopen registration takes check-ins again');
       admK.remove();
       // Deleting the clinic deletes its switch everywhere.
+      const bundleK = db.exportClinicBundle(evK.id);
+      db.collectSyncRows(5000);
       db.setActiveEvent(currentUser, evB.id);
       db.deleteEvent(currentUser, evK.id, { force: true });
       const tombK = rawK("SELECT entity FROM tombstones WHERE uid = ?", 'regswitch:' + evKUid);
       log(tombK.length === 1 && tombK[0].entity === 'reg_switch' && rawK('SELECT COUNT(*) AS n FROM registration_switches WHERE uid = ?', 'regswitch:' + evKUid)[0].n === 0,
         'v0.0.25 registration switch: deleting the clinic deletes its switch, on every laptop');
+      // Restored from its backup, then closed again: the switch goes as a
+      // revival, or the server would keep its deletion and refuse it for good.
+      const drainK = () => { for (let i = 0; i < 20; i++) { const { rows, mark } = db.collectSyncRows(400); if (!rows.length) break; db.markSynced(mark); } };
+      drainK();
+      const restoredId = db.importClinicBundle(currentUser, bundleK);
+      const restored = db.listEvents().find((e) => e.uid === evKUid);
+      db.setRegistrationClosed(currentUser, restored.id, { closed: true, note: 'After the restore' });
+      const revived = db.collectSyncRows(5000).rows.find((r) => r.entity === 'reg_switch' && r.uid === 'regswitch:' + evKUid);
+      log(!!restoredId && !!revived && revived.undelete === true && revived.data.closed === 1 && rawK('SELECT COUNT(*) AS n FROM tombstones WHERE uid = ?', 'regswitch:' + evKUid)[0].n === 0,
+        'v0.0.25 registration switch: a clinic deleted and restored from its backup can be closed again — the switch is sent as a revival, so the server takes it');
       db.setActiveEvent(currentUser, evB.id);
+      db.deleteEvent(currentUser, restored.id, { force: true });
+      db.setActiveEvent(currentUser, evB.id);
+    }
+
+    /* ---- v0.0.25: on a laptop's first start of this build (fresh databases: a child process) ---- */
+    {
+      const { execFileSync: execK25 } = await import('node:child_process');
+      const probeK25 = `
+        const os=require('os'),fs=require('fs'),path=require('path');
+        const db=require(process.argv[2]); const B=require(require.resolve('better-sqlite3',{paths:[path.dirname(process.argv[2])]}));
+        const out={};
+        // A laptop that synced on 0.0.24: it knew every kind of record but reg_switch.
+        const dirU=fs.mkdtempSync(path.join(os.tmpdir(),'mmwreg-'));
+        db.init(dirU); db.setSetting('cloud_cursor','57'); db.setSetting('cloud_pending','[{"uid":"x"}]');
+        db.setSetting('sync_entities_seen','consent,event,inv_item,inv_move,patient,presence,report,survey,survey_tally,treatment,triage,user,xray');
+        db.close(); db.init(dirU);
+        out.upgradeCursor=db.getSetting('cloud_cursor'); out.upgradePending=db.getSetting('cloud_pending'); out.seen=db.getSetting('sync_entities_seen');
+        db.setSetting('cloud_cursor','58'); db.close(); db.init(dirU);
+        out.secondStartCursor=db.getSetting('cloud_cursor');
+        db.close(); fs.rmSync(dirU,{recursive:true,force:true});
+        // A laptop from before 0.0.24 (no list at all) that had synced: re-read too.
+        const dirO=fs.mkdtempSync(path.join(os.tmpdir(),'mmwreg-'));
+        db.init(dirO); db.setSetting('cloud_cursor','12'); db.close();
+        let ro=new B(path.join(dirO, fs.readdirSync(dirO).find((f)=>f.endsWith('.db')))); ro.prepare("DELETE FROM settings WHERE key='sync_entities_seen'").run(); ro.close();
+        db.init(dirO); out.oldCursor=db.getSetting('cloud_cursor');
+        db.close(); fs.rmSync(dirO,{recursive:true,force:true});
+        // A fresh laptop: its never-synced sample event, closed and then deleted,
+        // leaves no deletion of the switch to send (its uid is every laptop's).
+        const dirP=fs.mkdtempSync(path.join(os.tmpdir(),'mmwreg-'));
+        const fileP=db.init(dirP);
+        const a=db.login('admin','admin');
+        const sample=db.listEvents().find((e)=>e.uid==='00000000-0000-4000-8000-000000000001');
+        out.hasSample=!!sample;
+        if (sample) {
+          db.setRegistrationClosed(a, sample.id, { closed: true });
+          const other=db.createEvent(a,{ name:'Real Clinic', location:'Sandy' }); db.setActiveEvent(a, other.id);
+          db.deleteEvent(a, sample.id, { force: true });
+          const r=new B(fileP);
+          out.sampleTombs=r.prepare("SELECT uid FROM tombstones WHERE uid LIKE '%00000000-0000-4000-8000-000000000001'").all().map((x)=>x.uid);
+          r.close();
+        }
+        db.close(); fs.rmSync(dirP,{recursive:true,force:true});
+        process.stdout.write(JSON.stringify(out));
+      `;
+      const probeFileK25 = path.join(fileURLToPathSev(new URL('.', import.meta.url)), '.regswitch-probe.cjs');
+      let RK = {};
+      try {
+        fs.writeFileSync(probeFileK25, probeK25);
+        RK = JSON.parse(execK25(process.execPath, [probeFileK25, fileURLToPathSev(new URL('../src/main/db.js', import.meta.url))], { encoding: 'utf8' }));
+      } catch (e) { RK = { crash: String((e && e.message) || e).slice(0, 400) }; } finally { fs.rmSync(probeFileK25, { force: true }); }
+      log(!RK.crash && RK.upgradeCursor === '' && RK.upgradePending === '[]' && /reg_switch/.test(RK.seen || '') && RK.secondStartCursor === '58' && RK.oldCursor === '',
+        'v0.0.25 registration switch: a laptop updated from 0.0.24 reads the clinic again once — so a switch its old build skipped reaches it — and never again after that' + (RK.crash ? ' — CRASH: ' + RK.crash : ''));
+      log(!RK.crash && RK.hasSample === true && Array.isArray(RK.sampleTombs) && RK.sampleTombs.length === 0,
+        'v0.0.25 registration switch: deleting a fresh laptop\'s never-synced sample clinic sends no deletion of its switch (its id is the same on every laptop)' + (RK.crash ? ' — CRASH: ' + RK.crash : ''));
     }
 
     /* ---- v0.0.24: the exit survey is anonymous ---- */

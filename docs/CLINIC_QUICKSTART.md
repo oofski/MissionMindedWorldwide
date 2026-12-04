@@ -75,11 +75,13 @@ You can add a short **message for patients** ("We are full for today").
 
 - **On every laptop:** no new check-in — front desk or kiosk — and no new visit for a
   returning patient. The check-in buttons say *Registration closed*, the kiosk shows
-  a closed screen in the clinic's languages, and the dashboard and Arrivals say who
-  closed it and when.
+  a closed screen (in English, Spanish and Russian), and the dashboard and Arrivals
+  say who closed it and when.
 - **Online:** the pre-registration form says registration is closed, with the message,
-  and takes no sign-ups (needs the sync server updated to 1.10.0 — Admin → Cloud
-  offers it).
+  and takes no sign-ups — once the switch reaches the internet server, and only if it
+  runs 1.10.0 (Admin → Cloud offers the update). The clinic network has no online
+  form: a switch thrown there reaches the form when a laptop that has it connects to
+  the internet server.
 - **Still works:** patients already checked in carry on, and patients who
   pre-registered can still be confirmed in Arrivals.
 - **Reopen registration** (the banner, or Admin → Events) undoes it.
@@ -88,8 +90,14 @@ How it reaches the other laptops: it applies on the laptop where it is pressed a
 once. Laptops on the **internet server** or the **clinic network** (no internet) follow
 within seconds. A laptop with **no connection at all** cannot hear about it — it follows
 as soon as it connects again, so keep every laptop connected, or close registration
-on that laptop too. Every laptop must run **0.0.25** (an older one does not know the
-switch). The latest decision wins, whichever laptop it was made on.
+on that laptop too. If two administrators change it on laptops that had not heard of
+each other's change — one closes while another, not knowing, reopens — **registration
+stays closed**, whatever the laptops' clocks say; an administrator then reopens it,
+knowing. A reopen made after hearing of a close always undoes it.
+
+Every laptop must run **0.0.25** — an older one does not know the switch. On its first
+start, an updated laptop reads the clinic from the server once more (it may take a
+minute), so a switch thrown while it was still on 0.0.24 reaches it too.
 
 ## 5. Wristbands
 Admin → **Events** → **Wristband labels on this laptop**: choose the band or label the

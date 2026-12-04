@@ -776,7 +776,11 @@ function register(getMainWindow) {
   // and the kiosk read. Open to the kiosk, with nobody signed in, as before.
   ipcMain.handle('events:active', async () => {
     const ev = db.getActiveEvent();
-    return { ok: true, data: ev ? { ...ev, registration: db.registrationState(ev.id) } : null };
+    if (!ev) return { ok: true, data: null };
+    // Signed out (the patients' kiosk): whether it is closed, and the
+    // message for patients — not who closed it.
+    const st = db.registrationState(ev.id);
+    return { ok: true, data: { ...ev, registration: currentUser ? st : { closed: st.closed, note: st.note } } };
   });
   handle('events:create', (payload) => db.createEvent(currentUser, payload));
   handle('events:update', ({ id, ...rest }) => db.updateEvent(currentUser, id, rest));

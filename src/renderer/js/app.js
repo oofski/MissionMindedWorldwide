@@ -207,6 +207,10 @@ function navigate(name, params = {}) {
 if (api.onCloudChanged) {
   api.onCloudChanged(() => {
     if (!store.user || !LIVE_VIEWS.has(lastNav.name)) return;
+    // The check-in kiosk is up (full screen; lastNav still names the screen it
+    // was opened from): repainting that screen threw a patient out of the form
+    // whenever anything synced in from another station.
+    if (appRoot.className === 'app-fullscreen') return;
     // Never repaint over an open patient detail/chart (whether reached by nav or
     // an internal detail() call), or someone typing, or with a dialog open.
     if (detailOpen || (lastNav.params && lastNav.params.id)) return;

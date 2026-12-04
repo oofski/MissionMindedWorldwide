@@ -246,20 +246,26 @@ jobs:
               optional message for patients.
             - **Every laptop** then takes no new check-in — front desk or
               kiosk — and starts no new visit. The check-in buttons say
-              *Registration closed*, the kiosk shows a closed screen in the
-              clinic's languages, and the dashboard and Arrivals say who
+              *Registration closed*, the kiosk shows a closed screen (English,
+              Spanish, Russian), and the dashboard and Arrivals say who
               closed it and when.
             - **Online**, the pre-registration form says registration is
-              closed and takes no sign-ups. Needs the sync server updated to
-              1.10.0 (Admin → Cloud offers it).
+              closed and takes no sign-ups, once the switch reaches the
+              internet server. Needs the sync server updated to 1.10.0
+              (Admin → Cloud offers it). The clinic network has no online
+              form.
             - Patients already checked in carry on, and pre-registered
               patients can still be confirmed in Arrivals.
             - It reaches the other laptops over the **internet server** or
               the **clinic network** (no internet) within seconds; a laptop
-              with no connection follows when it connects. The latest decision
-              wins. **Reopen registration** undoes it.
+              with no connection follows when it connects. If two
+              administrators change it without having heard of each other's
+              change, it stays closed. **Reopen registration** undoes it.
             - Update **every** laptop: one still on 0.0.24 does not know the
-              switch.
+              switch. On its first start an updated laptop reads the clinic
+              from the server once more (it may take a minute).
+            - Also: a sync arriving from another laptop no longer takes the
+              check-in kiosk away from a patient in the middle of the form.
 
             ### Signing in
             Every install now comes with an administrator already set up:

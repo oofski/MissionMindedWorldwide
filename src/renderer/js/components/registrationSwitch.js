@@ -30,17 +30,35 @@ export function regChangedText(st, now = new Date()) {
   return parts.join(' ');
 }
 
-const CLOSED_TOAST = 'Registration is closed for this clinic — no new check-ins. An administrator can reopen it.';
+export const CLOSED_TOAST = 'Registration is closed for this clinic — no new check-ins or visits. An administrator can reopen it.';
+
+// What closing does to the online pre-registration form, from where this
+// laptop syncs: the form lives on the internet sync server (1.10.0 or later
+// reads the switch); the clinic network has none, and a laptop with no
+// server changes nothing online until it connects.
+async function onlineFormText() {
+  let st = null;
+  try { st = await api.cloudStatus(); } catch (_) { st = null; }
+  if (st && st.configured && st.kind === 'lan') {
+    return 'This laptop is on the clinic network, which has no online form: the online pre-registration form (on the internet server, if the clinic has one) closes only when a laptop that has this switch syncs with it.';
+  }
+  if (st && st.configured) {
+    return 'The online pre-registration form says registration is closed as soon as this reaches the sync server — a sync server at 1.10.0 or later (Admin → Cloud says if it needs updating).';
+  }
+  return 'This laptop is not connected to a sync server, so the online pre-registration form, if the clinic has one, is not closed from here.';
+}
 
 // Close registration for an event: asks first, with an optional message for
 // patients (shown on the online form and the check-in kiosk). true when done.
 export async function closeRegistration(ev) {
   if (!ev) return false;
   const note = el('input', { class: 'input reg-note', maxlength: '200', placeholder: 'e.g. We are full for today — thank you', autocomplete: 'off' });
+  const online = await onlineFormText();
   const ok = await modal({
     title: `Close registration for “${ev.name}”?`,
     body: el('div', {}, [
-      el('p', { style: 'margin:0 0 var(--space-3);' }, ['No new patients can be checked in, at the front desk or the kiosk, and no new visit can be started, on any laptop. The online pre-registration form says registration is closed. Anyone in the middle of checking in cannot finish.']),
+      el('p', { style: 'margin:0 0 var(--space-3);' }, ['No new patients can be checked in, at the front desk or the kiosk, and no new visit can be started, on any laptop. Anyone in the middle of checking in cannot finish.']),
+      el('p', { class: 'reg-online', style: 'margin:0 0 var(--space-3);' }, [online]),
       el('p', { style: 'margin:0 0 var(--space-3);' }, ['Patients already checked in carry on as usual, and patients who pre-registered online can still be confirmed in Arrivals.']),
       el('p', { class: 'subtle small', style: 'margin:0 0 var(--space-3);' }, ['It applies on this laptop now. Laptops on the internet server or the clinic network follow within seconds; one with no connection follows as soon as it connects.']),
       el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Message for patients (optional)']), note]),
@@ -50,7 +68,7 @@ export async function closeRegistration(ev) {
   if (!ok) return false;
   try {
     await api.setRegistration(ev.id, true, note.value.trim());
-    toast(`Registration is closed for ${ev.name}. Reopen it from the same place.`, 'success');
+    toast(`Registration is closed for ${ev.name}. Reopen it from the banner, or Admin → Events.`, 'success');
     return true;
   } catch (e) { toast(e.message, 'error'); return false; }
 }

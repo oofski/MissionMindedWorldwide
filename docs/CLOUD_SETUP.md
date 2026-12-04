@@ -343,7 +343,11 @@ sync server, so it needs:
    online laptop gets there within seconds. Until it has, the link says it is
    not valid.
 3. **The event to be open.** Finishing the clinic, or turning the event off,
-   closes the link; patients then see that the clinic is closed.
+   closes the link; patients then see that the clinic is closed. **Close
+   registration** (app 0.0.25, server 1.10.0) closes it for now: the form says
+   registration is closed, with the clinic's message, until **Reopen
+   registration**. It reaches the form when a laptop that has it syncs with this
+   server — a laptop on the clinic network does not, until it connects here.
 4. **Internet on the patient's phone.** No key or account is needed — the
    link can only add a sign-up to that one event, never read any record. The
    form is in English with a switch to Spanish (or add `?lang=es` to the link).
@@ -630,8 +634,8 @@ internet server for good, move every laptop, the host last.
 - **Synced:** clinic events (including which one is active and its city list),
   staff accounts and their passwords, patients and their registration answers,
   vitals and routing, Dental Triage and treatment records, consents and
-  signatures, X-ray images, exit surveys, supplies, and the kept totals of
-  finished clinics.
+  signatures, X-ray images, exit surveys, supplies, the kept totals of
+  finished clinics, and whether registration is open (Close registration).
 - **Stays on each laptop:** the connection settings themselves (address, key,
   online or paused), the audit log, and the X-ray import folder setting.
   Backups leave the connection settings out: **Back up database (.db)** and

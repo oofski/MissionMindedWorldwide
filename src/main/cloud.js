@@ -396,7 +396,7 @@ async function pullOnce(conn) {
     if (!stillOn(conn)) return { pulled: 0, applied: 0, deleted: 0 };
     if (health && health.seq === true) { cursor = ''; db.setSyncMeta({ cursor }); }
   }
-  let pulled = 0, applied = 0, removed = 0, guard = 0;
+  let pulled = 0, applied = 0, removed = 0, guard = 0, pushBack = 0;
   // Retry any previously-orphaned rows first — their parent may have arrived
   // since (e.g. a treatment that was pulled before its patient).
   let carry = db.getSyncPending();
@@ -423,14 +423,14 @@ async function pullOnce(conn) {
     if (guard++ > 500) break;
     const qs = `?since=${encodeURIComponent(cursor)}&limit=${PULL_LIMIT}`;
     const r = await httpJson('GET', base + '/v1/pull' + qs, key, undefined, pin);
-    if (!stillOn(conn)) return { pulled, applied, deleted: removed };
+    if (!stillOn(conn)) return { pulled, applied, deleted: removed, pushBack };
     const rows = (r && r.rows) || [];
     const last = !r || !r.more;
     let batch = carry.length ? carry.concat(rows) : rows;
     if (last && held.length) { batch = batch.concat(held); held = []; }
     if (batch.length) {
       const res = db.applyRemoteRows(batch);
-      applied += res.applied; removed += (res.deleted || 0); pulled += rows.length;
+      applied += res.applied; removed += (res.deleted || 0); pulled += rows.length; pushBack += (res.pushBack || 0);
       carry = res.deferredRows || [];
     }
     // What is still waiting for its parent is saved with every page, BEFORE
@@ -448,7 +448,7 @@ async function pullOnce(conn) {
   // Park still-unresolved orphans for the next cycle (bounded, persisted) —
   // and any parked deletion a cut-short pull never reached the end with.
   db.setSyncPending(carry.concat(held));
-  return { pulled, applied, deleted: removed };
+  return { pulled, applied, deleted: removed, pushBack };
 }
 
 // One full push+pull cycle. Never throws — records status instead.
@@ -478,8 +478,15 @@ async function cycle(meta) {
   const conn = { base, key: meta.key, pin: meta.lanPin || '' };
   const deviceId = db.ensureDeviceId();
   try {
-    const pushed = await pushOnce(conn, deviceId);
-    const { pulled, applied, deleted } = await pullOnce(conn);
+    let pushed = await pushOnce(conn, deviceId);
+    const { pulled, applied, deleted, pushBack } = await pullOnce(conn);
+    // v0.0.25: a registration switch kept here over the copy that arrived
+    // goes back out now, not a cycle later — so the server, and its online
+    // form, are not left on the copy that lost. A failure here is retried by
+    // the next cycle like any unsent change.
+    if (pushBack > 0 && stillOn(conn)) {
+      try { pushed += await pushOnce(conn, deviceId); } catch (_) { /* the next cycle sends it */ }
+    }
     if (!stillOn(conn)) return { ok: false, superseded: true };
     db.setSyncMeta({ lastOk: new Date().toISOString(), lastError: '' });
     lastResult = { pushed, pulled, applied, deleted };

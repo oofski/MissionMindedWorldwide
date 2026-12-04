@@ -703,7 +703,7 @@ async function handleCheckinPost(eventUid, request, env) {
   }
   const sw = await registrationSwitch(env, eventUid);
   if (sw && sw.closed) {
-    return json({ ok: false, closed: true, error: 'Registration is closed right now. / La inscripción está cerrada en este momento.' + (sw.note ? ' ' + sw.note : '') }, 403);
+    return json({ ok: false, closed: true, error: 'Registration is closed right now. / El registro está cerrado en este momento.' + (sw.note ? ' ' + sw.note : '') }, 403);
   }
 
   let body;

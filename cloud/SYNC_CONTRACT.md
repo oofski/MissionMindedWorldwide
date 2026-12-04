@@ -84,9 +84,20 @@ slots (1.9.0).
 From app 0.0.25 (server 1.10.0):
 - `reg_switch` — registration closed or open for one event (the administrator's kill
   switch): `event_uid` set, `patient_uid` null, data `{ closed: 0|1, note, changed_by_name,
-  changed_at }`. Its uid is the event's with `regswitch:` before it, so a switch thrown on
-  any laptop is one record everywhere and the latest stamp stands (a change made on a
-  laptop is stamped just above the copy it changed, whatever that laptop's clock says).
+  changed_at, decided_at, reopens }`. Its uid is the event's with `regswitch:` before it,
+  so a switch thrown on any laptop is one record everywhere. A change is stamped when it
+  is made (not at the next sync), at least the millisecond after the copy it changed;
+  `decided_at` is that stamp, and a reopen's `reopens` names the close (its `decided_at`)
+  it undoes. Last-write-wins by stamp, except that it leans to closed: a reopen that does
+  not name the close a laptop holds never undoes it — the laptop keeps the close and
+  sends it back out above the reopen, in the same sync cycle — and a close is undone
+  only by the reopen that names it. So two administrators who had not heard of each
+  other's change leave registration closed, whatever their clocks say. The server
+  stores it like any row (it reads only `closed` and `note`). A switch re-thrown after its clinic was deleted and restored goes
+  with `undelete: true`. The shipped sample event (whose uid every laptop shares) never
+  sends a deletion of its switch. A laptop updated to a build that knows more kinds of
+  record than its last one re-reads the server once (its cursor goes back to the
+  start), so rows its older build skipped reach it.
   It is its own record, not a column of the event, so a newer copy of the event (its
   name, its date) can never reopen registration. The app refuses a new check-in or a new
   visit while it says closed; the server (1.10.0) reads it by uid on every
