@@ -5,6 +5,7 @@ import { store } from '../store.js';
 import { scanBox, printWristband } from '../components/wristband.js';
 import { openPatientInfo } from '../components/patientHistory.js';
 import { openDeskConsent } from '../components/consentForm.js';
+import { checkinButton, regSwitchButton, regClosedBanner } from '../components/registrationSwitch.js';
 
 // The front desk's arrival check. Everyone who has checked in — at the desk or
 // online, sometimes days earlier — waits here until someone confirms they are
@@ -246,10 +247,12 @@ export function renderArrivals(ctx) {
           ]),
         ]),
         el('div', { class: 'view-head-actions' }, [
-          el('button', { class: 'btn btn--primary', onClick: () => ctx.navigate('kiosk') }, [icon('clipboard', { size: 16 }), 'Start patient check-in']),
+          checkinButton(event, ctx, 'Start patient check-in'),
+          regSwitchButton(event, { onChanged: load, closeOnly: true }),
           el('button', { class: 'btn btn--ghost btn--sm', onClick: load }, [icon('refresh', { size: 15 }), 'Refresh']),
         ]),
       ]),
+      regClosedBanner(event, { onChanged: load }),
       el('div', { style: 'margin-bottom:var(--space-4)' }, [scanBox({ onFound: onScan, onName })]),
       el('div', { class: 'arrival-tabs' }, [
         ['prereg', 'Pre-registered online', 'People who filled the form in before they came'],

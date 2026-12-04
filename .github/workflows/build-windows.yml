@@ -236,69 +236,30 @@ jobs:
 
             ### New in this build
 
-            **App 0.0.24 (sync server 1.9.0).** The app and the sync server
+            **App 0.0.25 (sync server 1.10.0).** The app and the sync server
             have separate version numbers: 0.0.x is the app, 1.x the server.
 
-            **Dental Triage and Treatment Waiting**
+            **Close registration — a kill switch for check-in**
 
-            - The **Treatment waiting** list is in the order patients were
-              moved there (numbered), says what each needs (**Filling**,
-              **Extraction**, both, or Other procedure) before Status, and can
-              be filtered to only fillings or only extractions.
-            - Moving a patient to Treatment Waiting needs this visit's
-              treatment chosen — Add filling / Add extraction. There is no
-              "undecided".
-            - Each filling and extraction is **This visit** or **Future
-              visit**. Future work stays on the chart, prints apart as still
-              to do, is not counted or given after-care today, and is offered
-              at the patient's next clinic under "Still to do from an earlier
-              visit".
-
-            **Clinic network (no internet)**
-
-            - The **clinic key is short**: six digits by default, like
-              `482-913`, or one you choose (4 or more). Spaces and dashes do
-              not matter. The host shows it in large numbers.
-            - The key is **never sent over the Wi-Fi**: the laptop and the
-              host check they hold the same key without sending it, then the
-              host hands over the network's own long password. Wrong tries are
-              counted and limited, and the host's card shows them.
-            - Changing the clinic key leaves joined laptops joined (unless you
-              choose to make them all join again, if a laptop is lost).
-            - **"How do I know I'm in?"** The sidebar says *Clinic network:
-              connected — Synced … min ago* (or *not reaching it*, or *Not
-              connected*), and the Cloud tab says "You're in".
-            - Every laptop needs this version to join with the short key.
-              A host whose key was chosen by hand in 0.0.23 keeps that key as
-              its clinic key, and joined laptops stay joined; its card offers
-              **Make a new password** for once every laptop is updated, and
-              counts the sync requests refused that password lately.
-
-            **Pre-registration**
-
-            - The link as a **QR code**, on the Events screen and as soon as a
-              new event is created, with a **sign to print** in English and
-              Spanish.
-            - **Time slots**: patients choose the hour they will arrive, each
-              hour taking at most so many. Arrivals shows each patient's time.
-              Needs the sync server updated to 1.9.0 (Admin → Cloud offers it).
-            - Events have an **End date** for a clinic of several days: the
-              times are offered on each day, and the link closes after it.
-              Time slots need the Start date.
-
-            **Also**
-
-            - The **exit survey is anonymous**: answers are never saved with
-              the patient's name or record — only added to the clinic's
-              totals — and the survey says so. Update every laptop.
-            - **Wristband labels**: choose this laptop's band or label size and
-              printer (Admin → Events). The barcode is printed at the label's
-              exact size, sharp on a thermal printer. It holds only the
-              six-digit wristband number.
-            - Signing in with an account that is in use on another laptop
-              warns first.
-            - A **banner on every screen** says when a new version is ready,
-              and installs it in one press.
+            - An administrator presses **Close registration** (on the
+              dashboard, or Admin → Events on the clinic's row), with an
+              optional message for patients.
+            - **Every laptop** then takes no new check-in — front desk or
+              kiosk — and starts no new visit. The check-in buttons say
+              *Registration closed*, the kiosk shows a closed screen in the
+              clinic's languages, and the dashboard and Arrivals say who
+              closed it and when.
+            - **Online**, the pre-registration form says registration is
+              closed and takes no sign-ups. Needs the sync server updated to
+              1.10.0 (Admin → Cloud offers it).
+            - Patients already checked in carry on, and pre-registered
+              patients can still be confirmed in Arrivals.
+            - It reaches the other laptops over the **internet server** or
+              the **clinic network** (no internet) within seconds; a laptop
+              with no connection follows when it connects. The latest decision
+              wins. **Reopen registration** undoes it.
+            - Update **every** laptop: one still on 0.0.24 does not know the
+              switch.
 
             ### Signing in
             Every install now comes with an administrator already set up:

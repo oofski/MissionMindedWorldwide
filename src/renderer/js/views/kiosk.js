@@ -25,6 +25,7 @@ export function renderKiosk(ctx) {
   let eventLangs = null; // CSV of language codes enabled for the active event
   let eventCityList = []; // the active event's City dropdown; empty = a text box
   let eventStateCode = ''; // the state the event is held in, which State starts on
+  let closedNote = null; // v0.0.25: registration closed (the administrator's message, or '')
 
   // Step builders return { title, node, collect } — collect() validates and
   // writes into `data`, returning false to block navigation.
@@ -78,14 +79,46 @@ export function renderKiosk(ctx) {
     );
   }
 
+  // v0.0.25: registration is closed for this clinic — said in each of the
+  // event's languages (the patient has not chosen one yet), with the
+  // administrator's message, and nothing to fill in.
+  const CLOSED_TEXT = {
+    en: ['Registration is closed', 'We are not taking new patients right now. Please see the front desk.'],
+    es: ['La inscripción está cerrada', 'En este momento no estamos recibiendo pacientes nuevos. Por favor, acuda a la recepción.'],
+    ru: ['Регистрация закрыта', 'Сейчас мы не принимаем новых пациентов. Пожалуйста, обратитесь на стойку регистрации.'],
+  };
+  function renderClosed(note) {
+    stopSpeaking();
+    clear(root);
+    const enabled = String(eventLangs || 'en,es').split(',').map((c) => c.trim()).filter((c) => CLOSED_TEXT[c]);
+    const langs = ['en', ...enabled.filter((c) => c !== 'en')];
+    root.append(el('div', { class: 'kiosk-gate kiosk-closed' }, [
+      el('img', { class: 'kiosk-gate-logo', src: '../../assets/mmw-logo.png', alt: 'Mission Minded Free Clinics' }),
+      ...langs.map((c) => el('div', { class: 'kiosk-closed-lang', lang: c }, [
+        el('div', { class: 'kiosk-welcome' }, [CLOSED_TEXT[c][0]]),
+        el('p', { class: 'kiosk-closed-sub' }, [CLOSED_TEXT[c][1]]),
+      ])),
+      note ? el('p', { class: 'kiosk-closed-note' }, [note]) : null,
+      el('button', { class: 'btn btn--primary btn--lg kiosk-closed-done', onClick: backTo }, ['OK']),
+    ]));
+  }
+
   function chooseLanguage(code) {
+    if (closedNote !== null) { renderClosed(closedNote); return; }
     data.language = code;
     setLang(code);
     started = true;
+    // Closed since this screen opened — here, or on another laptop and synced
+    // in? Asked again now, before the patient fills anything in.
+    const stillOpen = api.activeEvent().then((ev) => {
+      if (ev && ev.registration && ev.registration.closed) { closedNote = ev.registration.note || ''; return false; }
+      return true;
+    }).catch(() => true);
     // The first step needs the event's city list. It has normally long
     // arrived by the time a patient taps a language; waiting for it (briefly)
     // keeps step 1 from being built as a text box and then becoming a dropdown.
-    eventLoaded.then(() => {
+    Promise.all([eventLoaded, stillOpen]).then(([, open]) => {
+      if (!open) { renderClosed(closedNote); return; }
       steps = computeSteps();
       idx = 0;
       paint();
@@ -451,6 +484,13 @@ export function renderKiosk(ctx) {
       const patient = await api.createPatient(data);
       showThankYou(patient);
     } catch (e) {
+      // Closed while the patient was filling it in (here or on another laptop).
+      if (/^Registration is closed/.test(e.message)) {
+        const ev = await api.activeEvent().catch(() => null);
+        closedNote = (ev && ev.registration && ev.registration.note) || '';
+        renderClosed(closedNote);
+        return;
+      }
       toast(e.message, 'error');
     }
   }
@@ -505,6 +545,10 @@ export function renderKiosk(ctx) {
       eventCityList = eventCities(ev);
       eventStateCode = eventState(ev);
       if (ev && ev.languages) { eventLangs = ev.languages; if (!started) renderGate(); }
+      if (ev && ev.registration && ev.registration.closed) {
+        closedNote = ev.registration.note || '';
+        if (!started) renderClosed(closedNote);
+      }
     }).catch(() => {}),
     new Promise((resolve) => setTimeout(resolve, 1500)),
   ]);

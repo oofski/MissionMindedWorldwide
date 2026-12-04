@@ -6,6 +6,7 @@ import { store } from '../store.js';
 import { icon } from '../icons.js';
 import { eventCities } from '../components/intakeSections.js';
 import { qrFor, preregSign, printNode } from '../components/qr.js';
+import { regSwitchButton, registrationClosed, regState, regChangedText } from '../components/registrationSwitch.js';
 import { LABEL_SIZES, PRINTER_DPI, labelSetting, saveLabelSetting, labelLayout, wristbandLabel, printWristband, moduleFor } from '../components/wristband.js';
 
 // Cloud-sync live-update subscription. Kept at module scope so repaints of the
@@ -365,6 +366,8 @@ export function renderAdmin(ctx, params = {}) {
       const actions = el('div', { class: 'inline-row', style: 'margin:0; justify-content:flex-end;' });
       if (e.active && !isActive) actions.append(el('button', { class: 'btn btn--ghost btn--sm', onClick: () => setActive(e) }, ['Set active']));
       if (e.prereg_url) actions.append(el('button', { class: 'btn btn--ghost btn--sm', title: 'Patient pre-registration link', onClick: () => preregLink(e) }, [icon('globe', { size: 14 }), 'Pre-reg link']));
+      // v0.0.25: the registration kill switch, for this clinic.
+      actions.append(regSwitchButton(e, { onChanged: paint }));
       actions.append(el('button', { class: 'btn btn--ghost btn--sm', onClick: () => editEvent(e) }, [icon('pen', { size: 14 }), 'Edit']));
       // Close a clinic: keep the figures for reporting, remove the patients.
       actions.append(el('button', {
@@ -392,7 +395,8 @@ export function renderAdmin(ctx, params = {}) {
       return el('tr', { class: isActive ? 'row--active' : '' }, [
         el('td', {}, [el('strong', {}, [e.name]),
           isActive ? el('span', { class: 'pill pill--success', style: 'margin-left:6px' }, [el('span', { class: 'pill-dot' }), 'Active'])
-            : (!e.active ? el('span', { class: 'pill pill--neutral', style: 'margin-left:6px' }, ['Off']) : null)]),
+            : (!e.active ? el('span', { class: 'pill pill--neutral', style: 'margin-left:6px' }, ['Off']) : null),
+          registrationClosed(e) ? el('span', { class: 'pill pill--danger reg-closed-pill', style: 'margin-left:6px', title: ['Registration closed', regChangedText(regState(e)), regState(e).note ? '— “' + regState(e).note + '”' : ''].filter(Boolean).join(' ') }, [icon('lock', { size: 11 }), 'Registration closed']) : null]),
         el('td', {}, [e.location || '—']),
         el('td', {}, [e.start_date || '—', e.end_date && e.end_date !== e.start_date ? ` – ${e.end_date}` : '',
           slotsDateProblem(e) ? el('span', { class: 'pill pill--warning ev-date-pill', style: 'margin-left:6px', title: slotsDateProblem(e) }, ['Date passed']) : null]),

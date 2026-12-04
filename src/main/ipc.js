@@ -50,6 +50,8 @@ const PERMS = {
   'events:setActive': ['admin'],
   'events:setState': ['admin'],
   'events:delete': ['admin'],
+  // v0.0.25: close or reopen registration for a clinic (the kill switch).
+  'events:setRegistration': ['admin'],
   'patients:delete': ['admin'],
   // 'registration' is a front-desk check-in role. patients:create is registered
   // raw (ungated, like the kiosk) so it can start check-ins; this list is the
@@ -770,12 +772,18 @@ function register(getMainWindow) {
 
   /* ---- Events ---- */
   handle('events:list', () => db.listEvents(), { });
-  ipcMain.handle('events:active', async () => ({ ok: true, data: db.getActiveEvent() }));
+  // With whether registration is open (v0.0.25), which the check-in screens
+  // and the kiosk read. Open to the kiosk, with nobody signed in, as before.
+  ipcMain.handle('events:active', async () => {
+    const ev = db.getActiveEvent();
+    return { ok: true, data: ev ? { ...ev, registration: db.registrationState(ev.id) } : null };
+  });
   handle('events:create', (payload) => db.createEvent(currentUser, payload));
   handle('events:update', ({ id, ...rest }) => db.updateEvent(currentUser, id, rest));
   handle('events:setActive', (id) => db.setActiveEvent(currentUser, id));
   handle('events:setState', ({ id, active }) => db.setEventActive(currentUser, id, active));
   handle('events:delete', ({ id, force }) => db.deleteEvent(currentUser, id, { force }));
+  handle('events:setRegistration', ({ id, closed, note } = {}) => db.setRegistrationClosed(currentUser, id, { closed, note }));
 
   /* ---- Patient delete (admin) ---- */
   handle('patients:delete', (id) => db.deletePatient(currentUser, id));

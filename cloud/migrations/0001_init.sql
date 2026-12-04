@@ -1,4 +1,4 @@
--- Mission Minded Worldwide — sync server schema (server 1.9.0)
+-- Mission Minded Worldwide — sync server schema (server 1.10.0)
 --
 -- OPTIONAL. The Worker (cloud/worker.js) makes exactly these tables itself on
 -- its first request, and brings a database made by an older version up to date

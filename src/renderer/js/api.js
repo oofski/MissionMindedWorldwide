@@ -29,6 +29,8 @@ export const api = {
   setActiveEvent: (id) => call('eventsSetActive', id),
   setEventState: (id, active) => call('eventsSetState', { id, active }),
   deleteEvent: (id, force) => call('eventsDelete', { id, force }),
+  // v0.0.25: close (or reopen) registration for a clinic, with an optional message for patients.
+  setRegistration: (id, closed, note) => call('eventsSetRegistration', { id, closed, note }),
 
   createPatient: (p) => call('patientsCreate', p),
   // v0.0.15: one section of the intake answers, as CHANGES (null removes a key).

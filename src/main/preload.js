@@ -7,7 +7,7 @@ const CHANNELS = [
   'auth:login', 'auth:logout', 'auth:current', 'auth:needsSetup', 'auth:setupAdmin',
   'users:list', 'users:create', 'users:update', 'users:delete', 'users:clearEventStaff',
   'events:list', 'events:active', 'events:create', 'events:update',
-  'events:setActive', 'events:setState', 'events:delete',
+  'events:setActive', 'events:setState', 'events:delete', 'events:setRegistration',
   'patients:create', 'patients:newVisit', 'patients:updateSection', 'patients:delete', 'patients:get', 'patients:list',
   'patients:records', 'patients:searchAll', 'patients:history', 'patients:findByCode',
   'patients:incomplete', 'patients:cleanupIncomplete',

@@ -61,6 +61,11 @@ function makeFakeD1() {
           const row = store.get(uid);
           return row && row.entity === 'event' && !row.deleted ? { data: row.data } : null;
         }
+        // v1.10.0: the registration switch, by its uid.
+        if (/^SELECT data, deleted FROM sync_rows WHERE uid = \?$/.test(s)) {
+          const row = store.get(this._binds[0]);
+          return row ? { data: row.data, deleted: row.deleted } : null;
+        }
         throw new Error('fake D1: unsupported first() SQL: ' + s);
       },
       async run() {
@@ -250,7 +255,7 @@ async function main() {
       h.data &&
       h.data.ok === true &&
       h.data.service === 'mmw-sync' &&
-      h.data.version === '1.9.0' &&
+      h.data.version === '1.10.0' &&
       h.data.seq === true &&
       typeof h.data.time === 'string'
   );
@@ -1475,6 +1480,46 @@ async function main() {
       && /value="2099-12-05T10:00">sáb 5 dic · 10:00 <small>quedan 1<\/small>/.test(f2.text));
   }
 
+  // --- v1.10.0: the registration switch (the app's kill switch) ---
+  {
+    const envR = { CLINIC_KEY, DB: await makeD1() };
+    const push = (rows) => call(envR, 'POST', '/v1/push', { auth: CLINIC_KEY, body: { device_id: 'admin-laptop', rows } });
+    const sw = (closed, note, at, extra = {}) => ({ entity: 'reg_switch', uid: 'regswitch:evt-reg', event_uid: 'evt-reg', patient_uid: null, updated_at: at,
+      data: { closed, note, changed_by_name: 'Ana Admin', changed_at: at.slice(0, 24) }, ...extra });
+    await push([{ entity: 'event', uid: 'evt-reg', event_uid: null, updated_at: '2026-12-01T00:00:00.000Z@a', data: { name: 'Switch Clinic', active: 1, start_date: '2099-12-05', location: 'Sandy, OR' } },
+      { entity: 'event', uid: 'evt-other', event_uid: null, updated_at: '2026-12-01T00:00:00.000Z@a', data: { name: 'Other Clinic', active: 1, start_date: '2099-12-05', location: 'Sandy, OR' } }]);
+    const getR = async (uid) => { const res = await activeWorker.fetch(new Request('https://sync.example.com/checkin/' + uid, { method: 'GET' }), envR, {}); return { status: res.status, text: await res.text() }; };
+    const postR = (uid, n) => call(envR, 'POST', '/checkin/' + uid, { body: { ...REQ, first_name: 'Reg', last_name: 'Switch' + n, dob: '1990-01-01', gender: 'female', city: 'Sandy', state: 'OR', visit_type: 'cleaning', consent_agree: true, signer_name: 'R S', signature_png: 'data:image/png;base64,AAAA' } });
+    const patientsOf = (uid) => [...envR.DB._store.values()].filter((r) => r.entity === 'patient' && r.event_uid === uid && !r.deleted);
+    const open0 = await getR('evt-reg');
+    const pushedClose = await push([sw(1, 'Full for today <3', '2026-12-04T15:00:00.000Z@admin')]);
+    const shut = await getR('evt-reg');
+    const shutPost = await postR('evt-reg', 1);
+    const other = await getR('evt-other');
+    check('v1.10.0: registration closed in the app closes the online form — it says so, with the clinic\'s message (escaped), and takes no sign-up',
+      open0.status === 200 && /<form/i.test(open0.text) && pushedClose.status === 200
+      && shut.status === 403 && /Registration for Switch Clinic is closed/.test(shut.text) && /La clínica no está aceptando/.test(shut.text)
+      && shut.text.includes('Full for today &lt;3') && !/<form/i.test(shut.text)
+      && shutPost.status === 403 && shutPost.data.closed === true && /Registration is closed/.test(shutPost.data.error) && /Full for today/.test(shutPost.data.error)
+      && patientsOf('evt-reg').length === 0);
+    check('v1.10.0: another clinic\'s form is not closed by it', other.status === 200 && /<form/i.test(other.text));
+    // Reopened (a newer switch), the form takes sign-ups again; an older copy
+    // of the closed switch, from a laptop that synced late, does not shut it.
+    await push([sw(0, '', '2026-12-04T16:00:00.000Z@admin')]);
+    const reopened = await getR('evt-reg');
+    const okPost = await postR('evt-reg', 2);
+    await push([sw(1, 'stale', '2026-12-04T15:30:00.000Z@other')]);
+    const afterStale = await getR('evt-reg');
+    check('v1.10.0: reopened, the form takes sign-ups again — and an older "closed" from a laptop that synced late does not shut it (the latest decision stands)',
+      reopened.status === 200 && /<form/i.test(reopened.text) && okPost.status === 200 && patientsOf('evt-reg').length === 1 && afterStale.status === 200);
+    // Deleted with its clinic: no switch, the form as the event says.
+    await push([sw(1, 'x', '2026-12-04T17:00:00.000Z@admin')]);
+    const shutAgain = await getR('evt-reg');
+    await push([{ ...sw(1, 'x', '2026-12-04T18:00:00.000Z@admin'), deleted: 1, data: {} }]);
+    const afterDelete = await getR('evt-reg');
+    check('v1.10.0: a deleted switch closes nothing', shutAgain.status === 403 && afterDelete.status === 200);
+  }
+
 }
 
 // ---------------------------------------------------------------------------
@@ -1493,7 +1538,7 @@ async function hubChecks() {
     const h = await req('/health');
     const hj = JSON.parse(h.text);
     check('clinic network hub: /health over HTTPS is this worker.js\'s own answer (service, version, seq)',
-      h.status === 200 && hj.ok === true && hj.service === 'mmw-sync' && hj.version === '1.9.0' && hj.seq === true);
+      h.status === 200 && hj.ok === true && hj.service === 'mmw-sync' && hj.version === '1.10.0' && hj.seq === true);
     check('clinic network hub: the key is one the host made — long, and plain letters, numbers and dashes',
       /^[A-Z2-9]{5}(-[A-Z2-9]{5}){4}$/.test(id.key) && id.key !== CLINIC_KEY);
     const ev = { entity: 'event', uid: 'evt-hub', event_uid: null, updated_at: '2026-10-01T00:00:00.000Z@h', data: { name: 'Hub Clinic', active: 1 } };

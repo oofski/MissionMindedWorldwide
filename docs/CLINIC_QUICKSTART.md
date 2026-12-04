@@ -1,4 +1,4 @@
-# Mission Minded — quick start for a clinic day (app 0.0.24)
+# Mission Minded — quick start for a clinic day (app 0.0.25)
 
 The one page to hand whoever sets the laptops up. The details are in
 [CLOUD_SETUP.md](CLOUD_SETUP.md).
@@ -8,8 +8,8 @@ There are two version numbers, and they are **separate**:
 
 | What | Looks like | Where you see it |
 |---|---|---|
-| **The app** on each laptop | `0.0.24` | Bottom of the sidebar: **App 0.0.24** |
-| **The sync server** (internet or clinic network) | `1.9.0` | Admin → Cloud says when it needs updating |
+| **The app** on each laptop | `0.0.25` | Bottom of the sidebar: **App 0.0.25** |
+| **The sync server** (internet or clinic network) | `1.10.0` | Admin → Cloud says when it needs updating |
 
 So "0.0.22" and "1.7"/"1.8"/"1.9" are not two versions of the same thing: the first
 is an app, the second a server. What matters is that **every laptop runs the same
@@ -22,7 +22,7 @@ app version** — check the sidebar on each before the clinic opens.
   presses it). The records stay as they are.
 - On a Mac, download the new version from the releases page and drag it to
   Applications, replacing the old copy.
-- With no internet: put the installer on a USB stick, press the **App 0.0.24** button
+- With no internet: put the installer on a USB stick, press the **App 0.0.25** button
   (top right, or the bottom of the sidebar) and use **From USB / folder**.
 - After the app is updated, Admin → Cloud may offer **Update the sync server** —
   do that too (internet server only; it needs a Cloudflare token, as at setup).
@@ -67,6 +67,29 @@ same clinic key.
   **End date**: the times are offered on each day, and after the End date the link says
   the clinic has closed. The Events list marks an event whose date has passed.
 - The link does not work on the clinic network, which has no internet.
+
+## 4a. Closing registration (the kill switch)
+When the clinic cannot take more patients, an administrator closes registration:
+**Close registration** on the dashboard (or Admin → **Events**, on the clinic's row).
+You can add a short **message for patients** ("We are full for today").
+
+- **On every laptop:** no new check-in — front desk or kiosk — and no new visit for a
+  returning patient. The check-in buttons say *Registration closed*, the kiosk shows
+  a closed screen in the clinic's languages, and the dashboard and Arrivals say who
+  closed it and when.
+- **Online:** the pre-registration form says registration is closed, with the message,
+  and takes no sign-ups (needs the sync server updated to 1.10.0 — Admin → Cloud
+  offers it).
+- **Still works:** patients already checked in carry on, and patients who
+  pre-registered can still be confirmed in Arrivals.
+- **Reopen registration** (the banner, or Admin → Events) undoes it.
+
+How it reaches the other laptops: it applies on the laptop where it is pressed at
+once. Laptops on the **internet server** or the **clinic network** (no internet) follow
+within seconds. A laptop with **no connection at all** cannot hear about it — it follows
+as soon as it connects again, so keep every laptop connected, or close registration
+on that laptop too. Every laptop must run **0.0.25** (an older one does not know the
+switch). The latest decision wins, whichever laptop it was made on.
 
 ## 5. Wristbands
 Admin → **Events** → **Wristband labels on this laptop**: choose the band or label the

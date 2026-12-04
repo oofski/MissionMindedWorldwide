@@ -478,7 +478,7 @@ async function openUpdateModal() {
     el('p', {}, [el('strong', {}, [`Mission Minded app ${appInfo.version || ''}`]), el('br'), el('span', { class: 'subtle small' }, ['The app checks GitHub for new versions and installs them for you — no manual download. A USB/folder option is available when offline.'])]),
     // v0.0.24: the two version numbers, told apart.
     el('p', { class: 'subtle small version-note', style: 'margin:0 0 12px' }, [
-      `${appInfo.version || 'This'} is the app's version — the same on every laptop once each is updated. The sync server has its own, separate number (1.x, like 1.9.0): Admin → Cloud says when it needs updating too.`,
+      `${appInfo.version || 'This'} is the app's version — the same on every laptop once each is updated. The sync server has its own, separate number (1.x, like 1.10.0): Admin → Cloud says when it needs updating too.`,
     ]),
     onlineSection,
     el('div', { class: 'login-divider', style: 'margin:16px 0' }, [el('span', {}, ['offline option'])]),

@@ -382,6 +382,20 @@ function migrate() {
     signed_in_at TEXT, last_seen TEXT, signed_out_at TEXT,
     updated_at TEXT, synced_rev TEXT, content_rev TEXT)`);
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_user_sessions_uid ON user_sessions(uid)');
+  // v0.0.25: the registration switch — an administrator closes (or reopens)
+  // registration for a clinic, on every laptop and on the online
+  // pre-registration form. One row per event, its own record and its own
+  // stamp, so an edit to the event made elsewhere (its name, its date) can
+  // never reopen registration by being the newer copy of the event. Its uid
+  // is the event's ('regswitch:' + event uid), so a switch thrown on any
+  // laptop is the same record everywhere and the latest decision stands.
+  // Synced as 'reg_switch'; the server reads it to close the online form.
+  db.exec(`CREATE TABLE IF NOT EXISTS registration_switches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, event_id INTEGER REFERENCES events(id) ON DELETE CASCADE,
+    closed INTEGER NOT NULL DEFAULT 0, note TEXT, changed_by_name TEXT, changed_at TEXT,
+    updated_at TEXT, synced_rev TEXT, content_rev TEXT)`);
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_switches_uid ON registration_switches(uid)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_registration_switches_event ON registration_switches(event_id)');
   addColumn('triage', 'triaged_by_name', 'TEXT');
   addColumn('triage', 'vitals_by_name', 'TEXT');
   addColumn('triage', 'routed_by_name', 'TEXT');
@@ -492,7 +506,7 @@ function resetClinicData() {
     db.transaction(() => {
       // Sync bookkeeping first, so nothing here can resurrect a record later.
       // A leftover tombstone also blocks a legitimate re-import of the same uid.
-      for (const t of ['undeletes', 'tombstones', 'event_reports', 'survey_tallies', 'user_sessions',
+      for (const t of ['undeletes', 'tombstones', 'event_reports', 'survey_tallies', 'user_sessions', 'registration_switches',
                        'inventory_moves', 'inventory_items',
                        'xrays', 'consents', 'treatments', 'triage', 'exit_surveys', 'patients',
                        'audit_log',   // detail carries patient names
@@ -1334,6 +1348,7 @@ function listEvents() {
     // Deleting the event deletes these too (deleteEvent), so its confirm says so.
     staff_count: db.prepare("SELECT COUNT(*) AS n FROM users WHERE event_id = ? AND role != 'admin'").get(e.id).n,
     prereg_url: (base && e.uid) ? `${base}/checkin/${e.uid}` : null,
+    registration: registrationState(e.id),
   }));
 }
 
@@ -1484,6 +1499,10 @@ function deleteEvent(actor, id, { force } = {}) {
       if (r.uid) recordTombstone(r.uid, 'survey_tally', e.uid);
     }
     db.prepare('DELETE FROM survey_tallies WHERE event_id = ?').run(id);
+    for (const r of db.prepare('SELECT uid FROM registration_switches WHERE event_id = ?').all(id)) {
+      if (r.uid) recordTombstone(r.uid, 'reg_switch', e.uid);
+    }
+    db.prepare('DELETE FROM registration_switches WHERE event_id = ?').run(id);
     if (!placeholder) recordTombstone(e.uid, 'event', null);
     db.prepare('DELETE FROM patients WHERE event_id = ?').run(id);
     db.prepare('DELETE FROM events WHERE id = ?').run(id);
@@ -1515,6 +1534,59 @@ function getActiveEvent() {
   const id = getSetting('active_event_id');
   if (!id) return null;
   return db.prepare('SELECT * FROM events WHERE id = ?').get(Number(id)) || null;
+}
+
+/* ---------------- v0.0.25: the registration switch ---------------- */
+
+const REG_NOTE_MAX = 200;
+const regSwitchUid = (eventUid) => 'regswitch:' + eventUid;
+// Registration for an event: open unless its switch says closed.
+function registrationState(eventId) {
+  const r = eventId ? db.prepare('SELECT closed, note, changed_by_name, changed_at FROM registration_switches WHERE event_id = ? ORDER BY id LIMIT 1').get(Number(eventId)) : null;
+  return {
+    closed: !!(r && Number(r.closed) === 1),
+    note: (r && r.note) || '',
+    changed_by_name: (r && r.changed_by_name) || '',
+    changed_at: (r && r.changed_at) || '',
+  };
+}
+// Closes or reopens registration for an event (administrators; ipc checks).
+// Takes effect here at once; the other laptops — on the internet server or
+// the clinic network — and the online form follow at their next sync.
+function setRegistrationClosed(actor, eventId, { closed, note } = {}) {
+  const e = db.prepare('SELECT id, uid, name FROM events WHERE id = ?').get(Number(eventId));
+  if (!e) throw new Error('Event not found.');
+  const shut = !!closed;
+  const text = String(note == null ? '' : note).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text.length > REG_NOTE_MAX) throw new Error(`Keep the message to patients under ${REG_NOTE_MAX} characters.`);
+  const by = actor ? (actor.full_name || actor.username || '') : '';
+  const at = now();
+  db.transaction(() => {
+    // An event that has never synced may have no uid yet; the switch is named after it.
+    let evUid = e.uid;
+    if (!evUid) { evUid = crypto.randomUUID(); db.prepare('UPDATE events SET uid = ? WHERE id = ?').run(evUid, e.id); }
+    const uid = regSwitchUid(evUid);
+    const here = db.prepare('SELECT id FROM registration_switches WHERE uid = ?').get(uid);
+    if (here) {
+      db.prepare('UPDATE registration_switches SET event_id = ?, closed = ?, note = ?, changed_by_name = ?, changed_at = ? WHERE id = ?')
+        .run(e.id, shut ? 1 : 0, shut ? text : '', by, at, here.id);
+    } else {
+      db.prepare('INSERT INTO registration_switches (uid, event_id, closed, note, changed_by_name, changed_at) VALUES (?,?,?,?,?,?)')
+        .run(uid, e.id, shut ? 1 : 0, shut ? text : '', by, at);
+    }
+    // A switch thrown again after its clinic was deleted and restored.
+    db.prepare('DELETE FROM tombstones WHERE uid = ?').run(uid);
+  })();
+  audit(actor, shut ? 'registration.close' : 'registration.open', 'event', e.id, e.name + (shut && text ? ' — ' + text : ''));
+  return registrationState(e.id);
+}
+// What a check-in, or a new visit, is refused with while registration is
+// closed. The kiosk knows it by its first words.
+function assertRegistrationOpen(eventId) {
+  const st = registrationState(eventId);
+  if (!st.closed) return;
+  throw new Error('Registration is closed for this clinic' + (st.note ? ` (${st.note})` : '')
+    + '. No new check-ins or visits can be started. An administrator can reopen it: Admin → Events → Reopen registration.');
 }
 
 /* ------------------------------------------------------------------ */
@@ -1590,9 +1662,13 @@ function findPatientByCode(code) {
   return row ? getPatient(row.id) : null;
 }
 
-function createPatient(actor, data) {
+function createPatient(actor, data, { transfer = false } = {}) {
   const eventId = Number(getSetting('active_event_id'));
   if (!eventId) throw new Error('No active clinic event. Ask an admin to create one.');
+  // v0.0.25: no new check-in, and no new visit (startVisitFromExisting comes
+  // here), while registration is closed. A check-in carried over from another
+  // laptop (USB transfer) is a registration already made there: it is kept.
+  if (!transfer) assertRegistrationOpen(eventId);
   const d = data || {};
   // Hard guard: never persist a nameless patient (defense-in-depth against any
   // intake bug — this is what produced the empty legacy records).
@@ -2741,7 +2817,7 @@ function importPatientFromPortable(actor, portable) {
       demographics: portable.demographics, medical_history: portable.medical_history, dental_history: portable.dental_history,
     });
   } else {
-    const created = createPatient(actor, portable);
+    const created = createPatient(actor, portable, { transfer: true });
     pid = created.id;
     (portable.consents || []).forEach((c) => addConsent(pid, c));
   }
@@ -4709,12 +4785,12 @@ function exportEventJson(eventId) {
 /*  fields are hashed) so no write path had to change.                 */
 /* ================================================================== */
 
-const ENTITY_TABLE = { event: 'events', user: 'users', presence: 'user_sessions', report: 'event_reports', survey_tally: 'survey_tallies', patient: 'patients', triage: 'triage', treatment: 'treatments', consent: 'consents', xray: 'xrays', survey: 'exit_surveys', inv_item: 'inventory_items', inv_move: 'inventory_moves' };
+const ENTITY_TABLE = { event: 'events', user: 'users', presence: 'user_sessions', report: 'event_reports', survey_tally: 'survey_tallies', reg_switch: 'registration_switches', patient: 'patients', triage: 'triage', treatment: 'treatments', consent: 'consents', xray: 'xrays', survey: 'exit_surveys', inv_item: 'inventory_items', inv_move: 'inventory_moves' };
 // 'user' is applied right after 'event' (a scoped staff account is parented to an
 // event, exactly like a patient) and before patients.
 // inv_item before inv_move: a movement hangs off an item, so the item has to
 // exist locally first or the movement is deferred for nothing.
-const APPLY_ORDER = ['event', 'user', 'presence', 'report', 'survey_tally', 'inv_item', 'inv_move', 'patient', 'triage', 'treatment', 'consent', 'xray', 'survey'];
+const APPLY_ORDER = ['event', 'user', 'presence', 'report', 'survey_tally', 'reg_switch', 'inv_item', 'inv_move', 'patient', 'triage', 'treatment', 'consent', 'xray', 'survey'];
 // Syncable payload columns per entity (fixed order -> stable content hash).
 const SYNC_COLS = {
   // cities: the check-in City list, so every station and the online form offer
@@ -4757,6 +4833,9 @@ const SYNC_COLS = {
   // v0.0.24: a laptop's survey totals for an event, with no patient —
   // event-scoped, like a report.
   survey_tally: ['device', 'responses', 'counts'],
+  // v0.0.25: registration closed (1) or open (0) for the event, an optional
+  // message for patients, and who changed it when (shown on every laptop).
+  reg_switch: ['closed', 'note', 'changed_by_name', 'changed_at'],
   // v0.0.24: an account signed in on a laptop (see notePresence).
   presence: ['user_uid', 'device', 'computer', 'signed_in_at', 'last_seen', 'signed_out_at'],
   // Supplies. An item is clinic-wide (no parent); a movement is event-scoped so
@@ -5048,6 +5127,11 @@ function collectSyncRows(max = 400, maxBytes = PUSH_BYTES) {
           db.prepare(`UPDATE ${table} SET updated_at = ?, content_rev = ? WHERE id = ?`).run(updatedAt, s, row.id);
         } else {
           updatedAt = stampNow();
+          // v0.0.25: the registration switch is changed after seeing the copy
+          // it holds, so the change outranks it whatever this laptop's clock
+          // says: closed here after a reopen from a laptop whose clock runs
+          // ahead, the older-looking stamp lost, and the close undid itself.
+          if (entity === 'reg_switch' && row.updated_at && String(updatedAt) <= String(row.updated_at)) updatedAt = justAbove(row.updated_at);
           db.prepare(`UPDATE ${table} SET updated_at = ?, content_rev = ? WHERE id = ?`).run(updatedAt, s, row.id);
         }
       }
@@ -5061,13 +5145,13 @@ function collectSyncRows(max = 400, maxBytes = PUSH_BYTES) {
         // has event_id NULL -> event_uid NULL (no parent, never deferred on apply).
         // A supply movement belongs to the clinic it happened at (NULL for stock
         // received back at base); a supply ITEM belongs to no event at all.
-        event_uid: (entity === 'patient' || entity === 'user' || entity === 'report' || entity === 'survey_tally' || entity === 'inv_move')
+        event_uid: (entity === 'patient' || entity === 'user' || entity === 'report' || entity === 'survey_tally' || entity === 'reg_switch' || entity === 'inv_move')
           ? uidOf('events', row.event_id) : null,
         // patient_uid is the generic parent slot on the wire. For a movement the
         // parent is its ITEM, not a patient — supplies never touch a chart.
         patient_uid: entity === 'inv_move'
           ? uidOf('inventory_items', row.item_id)
-          : ((entity !== 'event' && entity !== 'patient' && entity !== 'user' && entity !== 'presence' && entity !== 'report' && entity !== 'survey_tally' && entity !== 'inv_item')
+          : ((entity !== 'event' && entity !== 'patient' && entity !== 'user' && entity !== 'presence' && entity !== 'report' && entity !== 'survey_tally' && entity !== 'reg_switch' && entity !== 'inv_item')
             ? uidOf('patients', row.patient_id) : null),
         deleted: 0, updated_at: updatedAt, data,
       });
@@ -5299,7 +5383,7 @@ function applyRemoteRows(remoteRows) {
     // A supply movement is the one row with TWO parents: the item it moves, and
     // the clinic it moved at. parentCol carries the item; this carries the event.
     let moveEventId;
-    if (entity === 'patient' || entity === 'report' || entity === 'survey_tally') { parentCol = 'event_id'; parentId = localIdByUid('events', env.event_uid); if (!parentId) { noParent(env.event_uid); return; } }
+    if (entity === 'patient' || entity === 'report' || entity === 'survey_tally' || entity === 'reg_switch') { parentCol = 'event_id'; parentId = localIdByUid('events', env.event_uid); if (!parentId) { noParent(env.event_uid); return; } }
     // A supply item stands alone — clinic property, not part of any event.
     else if (entity === 'inv_item' || entity === 'presence') { parentCol = null; parentId = null; }
     else if (entity === 'inv_move') {
@@ -5742,6 +5826,7 @@ module.exports = {
   needsSetup, createFirstAdmin, defaultAdminActive,
   DEFAULT_ADMIN_USERNAME, DEFAULT_ADMIN_PASSWORD,
   listEvents, createEvent, updateEvent, setActiveEvent, setEventActive, deleteEvent, getActiveEvent,
+  registrationState, setRegistrationClosed, assertRegistrationOpen, REG_NOTE_MAX,
   createPatient, startVisitFromExisting, updatePatient, deletePatient, getPatient, listPatients, searchAllPatients, patientHistory,
   updatePatientSection, SECTION_ROLES, unlockRecord, lockRecord, assertNotLocked,
   findPatientByCode,

@@ -5,6 +5,7 @@ import { store } from '../store.js';
 import { icon } from '../icons.js';
 import { STATUS_LABELS } from '../../i18n/dentalLists.js';
 import { openPatientInfo } from '../components/patientHistory.js';
+import { checkinButton, regSwitchButton, regClosedBanner } from '../components/registrationSwitch.js';
 
 // The clinic pipeline as visual columns — where every patient physically is,
 // live. Computed from each patient's status + route + whether vitals are in.
@@ -340,12 +341,15 @@ export function renderDashboard(ctx) {
           ]),
         ]),
         el('div', { class: 'view-head-actions' }, [
-          el('button', { class: 'btn btn--primary', onClick: () => ctx.navigate('kiosk') }, [icon('clipboard', { size: 16 }), t('dash.startCheckin')]),
+          checkinButton(event, ctx, t('dash.startCheckin')),
+          regSwitchButton(event, { onChanged: load, closeOnly: true }),
           can('admin', 'registration', 'triage', 'emt', 'doctor')
             ? el('button', { class: 'btn btn--ghost', title: 'Look up a patient who has been seen before and start a new visit', onClick: () => returningPatient() }, [icon('search', { size: 15 }), 'Returning patient']) : null,
           el('button', { class: 'btn btn--ghost btn--sm', onClick: load }, [icon('refresh', { size: 15 }), 'Refresh']),
         ]),
       ]),
+      // v0.0.25: registration closed for this clinic, said at the top.
+      regClosedBanner(event, { onChanged: load }),
 
       // Clickable KPI cards — each opens its stage's station.
       el('div', { class: 'stat-row' }, statCards.map((s) => {

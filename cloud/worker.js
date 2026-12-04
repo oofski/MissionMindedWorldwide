@@ -15,7 +15,7 @@
 // See ./SYNC_CONTRACT.md for the exact API + schema this implements.
 
 const SERVICE = 'mmw-sync';
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 1000;
 
@@ -582,6 +582,26 @@ async function getEventRow(env, uid) {
   }
 }
 
+// v1.10.0 (app 0.0.25): the registration switch. An administrator closes
+// registration for a clinic in the app (the kill switch); the app syncs it as
+// its own record, 'reg_switch', whose uid is the event's with 'regswitch:'
+// before it. While it says closed, the form says registration is closed and
+// takes no sign-ups. One read, by primary key, per form request.
+const REG_SWITCH_PREFIX = 'regswitch:';
+async function registrationSwitch(env, eventUid) {
+  if (!eventUid) return null;
+  try {
+    const row = await env.DB.prepare('SELECT data, deleted FROM sync_rows WHERE uid = ?').bind(REG_SWITCH_PREFIX + eventUid).first();
+    if (!row || Number(row.deleted)) return null;
+    const data = parseData(row.data) || {};
+    const closed = data.closed === 1 || data.closed === true || data.closed === '1';
+    const note = typeof data.note === 'string' ? data.note.trim().slice(0, 200) : '';
+    return { closed, note };
+  } catch (_e) {
+    return null;
+  }
+}
+
 // v1.9.0 (app 0.0.24): pre-registration time slots. The event row carries
 // { start, end, per_hour } (the app's Events screen sets it); the form asks
 // each patient the hour they will arrive, on each day of the event, and an
@@ -667,6 +687,8 @@ async function handleCheckinGet(eventUid, env, url) {
   const ev = await getEventRow(env, eventUid);
   if (!ev) return htmlResponse(checkinErrorPage(), 404);
   if (!ev.active) return htmlResponse(checkinClosedPage(ev.name), 410);
+  const sw = await registrationSwitch(env, eventUid);
+  if (sw && sw.closed) return htmlResponse(registrationClosedPage(ev.name, sw.note), 403);
   const lang = (url && url.searchParams && url.searchParams.get('lang') === 'es') ? 'es' : 'en';
   if (ev.slots && ev.slots.over) return htmlResponse(checkinClosedPage(ev.name), 410);
   const slots = ev.slots ? { ...ev.slots, counts: await slotCounts(env, eventUid) } : null;
@@ -678,6 +700,10 @@ async function handleCheckinPost(eventUid, request, env) {
   if (!ev) return json({ ok: false, error: 'This pre-registration link is not valid.' }, 404);
   if (!ev.active || (ev.slots && ev.slots.over)) {
     return json({ ok: false, error: 'This clinic has closed and is no longer taking pre-registrations. / Esta clínica ha cerrado y ya no acepta pre-registros.' }, 410);
+  }
+  const sw = await registrationSwitch(env, eventUid);
+  if (sw && sw.closed) {
+    return json({ ok: false, closed: true, error: 'Registration is closed right now. / La inscripción está cerrada en este momento.' + (sw.note ? ' ' + sw.note : '') }, 403);
   }
 
   let body;
@@ -1368,6 +1394,15 @@ function checkinClosedPage(name) {
     '<h1>' + htmlEscape(name || 'This clinic') + ' has closed</h1>' +
     '<p>This clinic is no longer taking pre-registrations online. Please contact the clinic if you need care.</p>' +
     '<p lang="es">Esta clínica ya no acepta pre-registros en línea. Comuníquese con la clínica si necesita atención.</p>');
+}
+// Registration closed for now by the clinic (the app's switch): it may open
+// again, so it is not the "has closed" page.
+function registrationClosedPage(name, note) {
+  return checkinShell('Registration closed',
+    '<h1>Registration for ' + htmlEscape(name || 'this clinic') + ' is closed</h1>' +
+    '<p>The clinic is not taking new pre-registrations right now. Please check back later, or contact the clinic.</p>' +
+    '<p lang="es">La clínica no está aceptando nuevos pre-registros en este momento. Vuelva a intentarlo más tarde o comuníquese con la clínica.</p>' +
+    (note ? '<p class="note"><strong>' + htmlEscape(note) + '</strong></p>' : ''));
 }
 function checkinErrorPage() {
   return checkinShell('Link not found', '<h1>Pre-registration link not found</h1><p>This link is not valid or the clinic event has ended. Please check the link with your clinic.</p>');

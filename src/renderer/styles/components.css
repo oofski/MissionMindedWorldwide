@@ -1039,3 +1039,13 @@ body.survey-open{ overflow:hidden; }
 .inv-status{ white-space:nowrap; width:1%; }
 .inv-actions{ white-space:nowrap; width:1%; }
 .inv-actions .btn{ flex:none; }
+
+/* v0.0.25: the kiosk while registration is closed */
+.kiosk-closed{ text-align:center; padding:0 24px; }
+.kiosk-closed-lang{ max-width:640px; }
+.kiosk-closed-lang .kiosk-welcome{ font-size:var(--fs-h1); }
+.kiosk-closed-sub{ margin:6px 0 0; color:var(--text-muted); font-size:var(--fs-h2); }
+.kiosk-closed-note{ max-width:640px; margin:6px 0 0; padding:10px 14px; border-radius:10px; background:var(--surface-raised); border:1px solid var(--border); color:var(--text-strong); font-size:var(--fs-h2); }
+.kiosk-closed-done{ margin-top:10px; min-width:160px; }
+.btn.reg-checkin.is-closed{ background:var(--danger-soft); color:var(--danger); border-color:var(--danger-border); }
+.banner--alert .btn .icon{ color:inherit; }

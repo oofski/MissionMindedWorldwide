@@ -81,6 +81,18 @@ works locally and re-syncs when reconnected.
 The server stores any entity as sent; these need no server change, except the form's time
 slots (1.9.0).
 
+From app 0.0.25 (server 1.10.0):
+- `reg_switch` — registration closed or open for one event (the administrator's kill
+  switch): `event_uid` set, `patient_uid` null, data `{ closed: 0|1, note, changed_by_name,
+  changed_at }`. Its uid is the event's with `regswitch:` before it, so a switch thrown on
+  any laptop is one record everywhere and the latest stamp stands (a change made on a
+  laptop is stamped just above the copy it changed, whatever that laptop's clock says).
+  It is its own record, not a column of the event, so a newer copy of the event (its
+  name, its date) can never reopen registration. The app refuses a new check-in or a new
+  visit while it says closed; the server (1.10.0) reads it by uid on every
+  pre-registration request and, while closed, answers the form with "registration is
+  closed" (403) and refuses the sign-up (403 `{ ok:false, closed:true }`).
+
 ## Row envelope (used by both push and pull)
 ```json
 {
@@ -97,7 +109,7 @@ slots (1.9.0).
 ## HTTP API (Worker)
 Base URL = the deployed Worker, e.g. `https://mmw-sync.<subdomain>.workers.dev`.
 
-- `GET /health` → `{ ok:true, service:"mmw-sync", version:"1.9.0", seq:true, time:"<iso>" }`
+- `GET /health` → `{ ok:true, service:"mmw-sync", version:"1.10.0", seq:true, time:"<iso>" }`
   (no auth — used by the app's "Test connection").
 - **Auth (all other routes):** header `Authorization: Bearer <CLINIC_KEY>`. The Worker
   compares against the `CLINIC_KEY` secret (constant-time). Mismatch → `401 {ok:false,error}`.
