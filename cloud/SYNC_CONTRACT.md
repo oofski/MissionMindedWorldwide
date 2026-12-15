@@ -98,6 +98,16 @@ From app 0.0.25 (server 1.10.0):
   sends a deletion of its switch. A laptop updated to a build that knows more kinds of
   record than its last one re-reads the server once (its cursor goes back to the
   start), so rows its older build skipped reach it.
+
+From app 0.0.26 (no server change):
+- `event` data gains `walkin_health` — who asks a walk-in the health questions: null (the
+  nurse at Vitals: check-in takes only the basics) or `"checkin"` (the patient answers
+  the whole questionnaire at check-in). A laptop from before 0.0.26 sends the event
+  without it, and the server keeps the value it has (omitted keys are kept for events).
+- A walk-in registered that way carries `demographics.health_questions: "vitals"`, with an
+  empty `medical_history` and only `visit_type` / `may_need_extraction` in
+  `dental_history` until the nurse asks the rest; the app will not route the patient on
+  from Vitals until both histories are complete. Nothing new for the server.
   It is its own record, not a column of the event, so a newer copy of the event (its
   name, its date) can never reopen registration. The app refuses a new check-in or a new
   visit while it says closed; the server (1.10.0) reads it by uid on every

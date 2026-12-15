@@ -2,6 +2,7 @@ import { el, mount, clear } from '../dom.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
+import { idleForRefresh } from '../liveRefresh.js';
 import { scanBox, printWristband } from '../components/wristband.js';
 import { openPatientInfo } from '../components/patientHistory.js';
 import { openDeskConsent } from '../components/consentForm.js';
@@ -99,6 +100,16 @@ export function renderArrivals(ctx) {
     paint();
   }
 
+  // Built once too (v0.0.26): rebuilt on every repaint, it lost a name
+  // half-typed into it, and the "choose one" list it had offered, every 15
+  // seconds.
+  const scan = scanBox({ onFound: onScan, onName });
+  search.dataset.liveKept = '1';
+  // The desk's Station choice on each row, kept across repaints (v0.0.26): a
+  // refresh used to put it back to what the patient said, and "They're here"
+  // then sent them there.
+  const stationChoice = new Map();
+
   async function load() {
     const [event, patients] = await Promise.all([api.activeEvent(), api.listPatients({})]);
     store.setEvent(event);
@@ -140,6 +151,9 @@ export function renderArrivals(ctx) {
         el('option', { value: 'hygienist', selected: p.route === 'hygienist' }, ['Hygienist']),
       ]);
       if (p.route) stationSel.value = p.route;
+      if (stationChoice.has(p.id)) stationSel.value = stationChoice.get(p.id);
+      stationSel.dataset.liveKept = '1';
+      stationSel.addEventListener('change', () => stationChoice.set(p.id, stationSel.value));
 
       const tags = [];
       if (p.preregistered) tags.push(el('span', { class: 'crm-chip crm-chip--prereg', title: 'Pre-registered online' }, ['Pre-reg']));
@@ -155,6 +169,7 @@ export function renderArrivals(ctx) {
           confirmBtn.disabled = true;
           try {
             await api.confirmArrival(p.id, stationSel.value || undefined);
+            stationChoice.delete(p.id);
             ctx.toast(`${p.first_name} ${p.last_name} is checked in and ready — sent to ${STATION_LABEL[stationSel.value || p.route] || 'their station'}.`, 'success');
             load();
           } catch (e) {
@@ -235,6 +250,8 @@ export function renderArrivals(ctx) {
     // Keep the caret where the user left it — paint() runs on every keystroke.
     const hadFocus = document.activeElement === search;
     const caret = hadFocus ? search.selectionStart : null;
+    // The scan box is kept across repaints too, and so is its cursor.
+    const scanHadFocus = !hadFocus && scan.contains(document.activeElement);
 
     mount(root,
       el('div', { class: 'view-head' }, [
@@ -253,7 +270,7 @@ export function renderArrivals(ctx) {
         ]),
       ]),
       regClosedBanner(event, { onChanged: load }),
-      el('div', { style: 'margin-bottom:var(--space-4)' }, [scanBox({ onFound: onScan, onName })]),
+      el('div', { style: 'margin-bottom:var(--space-4)' }, [scan]),
       el('div', { class: 'arrival-tabs' }, [
         ['prereg', 'Pre-registered online', 'People who filled the form in before they came'],
         ['walkin', 'Checked in here (kiosk or desk)', 'People who checked in at the clinic today — at the kiosk or with the front desk'],
@@ -285,6 +302,9 @@ export function renderArrivals(ctx) {
     );
 
     if (hadFocus) { search.focus(); if (caret != null) try { search.setSelectionRange(caret, caret); } catch { /* not supported */ } }
+    // The band scanner types into whatever has focus: the scan box takes it
+    // back whenever nothing else holds it (the first paint, after a confirm).
+    else if (scanHadFocus || !document.activeElement || document.activeElement === document.body) scan.focusInput();
     // Bring the scanned patient into view — on a long list their row is as
     // likely to be off-screen as the name the desk was hunting for.
     const scannedRow = scannedId != null ? root.querySelector('.arrival-row--scanned') : null;
@@ -292,10 +312,15 @@ export function renderArrivals(ctx) {
   }
 
   load().catch((e) => ctx.toast(e.message, 'error'));
+  // v0.0.26: every 30 seconds rather than 15, and never while the desk is
+  // using the screen — typing, choosing a name, a dialog open, or within a few
+  // seconds of a tap. The search box above survives a repaint, so a search
+  // left in it does not hold the list.
   const timer = setInterval(() => {
     if (!root.isConnected) { clearInterval(timer); return; }
+    if (!idleForRefresh(document, Date.now(), { ignore: [search] })) return;
     load().catch(() => {});
-  }, 15000);
+  }, 30000);
   if (timer && typeof timer.unref === 'function') timer.unref();
   return root;
 }

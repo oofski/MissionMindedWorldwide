@@ -2,12 +2,13 @@ import { el, clear, toast, modal } from '../dom.js';
 import { t } from '../i18n.js';
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { patientInfoPanel } from '../components/patientHistory.js';
+import { patientInfoPanel, openSectionEditor } from '../components/patientHistory.js';
 import { lockBanner } from '../components/recordLock.js';
 import { store } from '../store.js';
 import { bloodThinnerStatus, bloodThinnerText, bpStatus, BP_SYS_MAX, BP_DIA_MAX } from '../medFlags.js';
 import { statusPill } from './dashboard.js';
 import { sortedByName } from '../patientSort.js';
+import { sortedByWait, waitCell, waitOrderNote, arrivedAt, clockText } from '../waitTimes.js';
 import { scanBox, wristbandLabel, printWristband } from '../components/wristband.js';
 import { VITAL_LIMITS, vitalsProblems } from '../vitalsRange.js';
 
@@ -93,9 +94,13 @@ export function renderEmt(ctx, params = {}) {
   async function queue() {
     ctx.setDetail && ctx.setDetail(false);
     const patients = await api.listPatients({});
-    // A–Z by surname, like every other patient list. The Vitals column still
-    // shows who needs seeing, so nothing is lost by not ordering by work stage.
-    const live = sortedByName(patients.filter((p) => p.status !== 'dismissed'));
+    // v0.0.26: the patients waiting for Vitals first, longest wait at the
+    // top — the top goes next — then everyone already sent on, A–Z. (All of
+    // it was A–Z, and nobody could tell who had waited longest.)
+    const notDismissed = patients.filter((p) => p.status !== 'dismissed');
+    const atVitals = sortedByWait(notDismissed.filter((p) => p.status === 'checked_in'));
+    const sentOn = sortedByName(notDismissed.filter((p) => p.status !== 'checked_in'));
+    const live = [...atVitals, ...sentOn];
     const canExport = store.can('admin', 'doctor', 'checkout');
     const rows = live.map((p) => el('tr', {
       style: 'cursor:pointer',
@@ -104,9 +109,17 @@ export function renderEmt(ctx, params = {}) {
       el('td', {}, [el('strong', {}, [`${p.last_name}, ${p.first_name}`]),
         (p.flags && p.flags.length) ? el('span', { class: 'flag-dot' }, [icon('flag', { size: 13 }), String(p.flags.length)]) : null,
         // Pre-registered online — flag it at the FIRST station so staff confirm arrival.
-        p.preregistered ? el('span', { class: 'pill pill--info', style: 'margin-left:6px', title: 'Pre-registered online — confirm arrival' }, ['Pre-reg']) : null]),
+        p.preregistered ? el('span', { class: 'pill pill--info', style: 'margin-left:6px', title: 'Pre-registered online — confirm arrival' }, ['Pre-reg']) : null,
+        // v0.0.26: registered at the desk with the basics only — the health
+        // questions are asked here.
+        p.health_pending ? el('span', { class: 'pill pill--warning health-qs-pill', style: 'margin-left:6px', title: 'Registered at the desk — ask the medical and dental questions at this station' }, ['Health Qs']) : null]),
       el('td', { class: 'num' }, [p.age != null ? String(p.age) : '—']),
       el('td', {}, [p.complaint || '—']),
+      // Waiting here: since they arrived, counting. Already sent on: when
+      // they arrived.
+      el('td', { class: 'wait-col' }, [p.status === 'checked_in'
+        ? waitCell(p)
+        : el('span', { class: 'subtle small' }, [arrivedAt(p) ? `Arrived ${clockText(arrivedAt(p))}` : '—'])]),
       el('td', {}, [p.has_vitals
         ? el('span', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Vitals done'])
         : el('span', { class: 'subtle small' }, ['Needs vitals'])]),
@@ -144,10 +157,11 @@ export function renderEmt(ctx, params = {}) {
         scanBox({ onFound: (p) => detail(p.id) }),
       ]),
       el('div', { class: 'card' }, [
+        atVitals.length > 1 ? waitOrderNote(`Waiting for Vitals (${atVitals.length}) first, longest wait at the top — the top of the list goes next. Patients already sent on follow, A–Z.`) : null,
         el('div', { class: 'data-table-wrap' }, [
           el('table', { class: 'data-table' }, [
-            el('thead', {}, [el('tr', {}, ['Patient', 'Age', 'Complaint', 'Vitals', 'Next', 'Status', ''].map((h) => el('th', {}, [h])))]),
-            el('tbody', {}, rows.length ? rows : [el('tr', {}, [el('td', { colspan: 7, class: 'empty' }, ['No patients.'])])]),
+            el('thead', {}, [el('tr', {}, ['Patient', 'Age', 'Complaint', 'Arrived / waiting', 'Vitals', 'Next', 'Status', ''].map((h) => el('th', {}, [h])))]),
+            el('tbody', {}, rows.length ? rows : [el('tr', {}, [el('td', { colspan: 8, class: 'empty' }, ['No patients.'])])]),
           ]),
         ]),
       ]),
@@ -377,18 +391,63 @@ export function renderEmt(ctx, params = {}) {
     // repainted from the saved record: left as it was, its "Sign off & send
     // to …" still named the old station, and the next tap sent the patient
     // there, overwriting the route the edit had just derived.
-    const historyPanel = patientInfoPanel(p, {
-      open: true,
-      review: true,
-      onSaved: (np) => {
-        p = np; paintThinnerBanner(); paintThinnerLine(); paintNextStep();
-        // Gone through with the patient: folded away, so sign-off is in reach.
-        if ((np.triage || {}).history_reviewed_at) historyPanel.open = false;
-      },
-    });
-    historyPanel.style.marginTop = 'var(--space-4)';
+    const historySlot = el('div', {});
+    let historyPanel = null;
+    function afterHistorySaved(np) {
+      p = np; paintThinnerBanner(); paintThinnerLine(); paintNextStep(); paintHealth();
+    }
+    function paintHistory(open) {
+      historyPanel = patientInfoPanel(p, {
+        open: true,
+        review: true,
+        onSaved: (np) => {
+          afterHistorySaved(np);
+          // Gone through with the patient: folded away, so sign-off is in reach.
+          if ((np.triage || {}).history_reviewed_at) historyPanel.open = false;
+        },
+      });
+      historyPanel.style.marginTop = 'var(--space-4)';
+      historyPanel.open = open;
+      historySlot.replaceChildren(historyPanel);
+    }
     // Open until it has been reviewed at this visit; folded once it has.
-    historyPanel.open = !tr.history_reviewed_at;
+    paintHistory(!tr.history_reviewed_at);
+
+    // v0.0.26: a walk-in registered at the desk gave only the basics there;
+    // the nurse asks the medical and dental questions here, with the
+    // check-in form itself, before signing the patient off.
+    const healthSlot = el('div', {});
+    function paintHealth() {
+      if (!p.health_at_vitals || readOnly || p.status !== 'checked_in') { healthSlot.replaceChildren(); return; }
+      const gap = p.health_pending;
+      const parts = p.health_parts || {};
+      const medDone = parts.medical != null ? !!parts.medical : gap !== 'medical';
+      const dentalDone = parts.dental != null ? !!parts.dental : !gap;
+      const row = (section, label, done) => el('div', { class: 'health-q-row', dataset: { section } }, [
+        done
+          ? el('span', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), `${label} — done`])
+          : el('span', { class: 'pill pill--warning' }, [el('span', { class: 'pill-dot' }), `${label} — not asked yet`]),
+        el('button', {
+          class: 'btn btn--sm ' + (done ? 'btn--ghost' : 'btn--primary') + ' health-q-ask',
+          type: 'button',
+          onClick: () => openSectionEditor(p, section, {
+            onSaved: (np) => { afterHistorySaved(np); paintHistory(!!np.health_pending); },
+          }),
+        }, [icon('pen', { size: 14 }), done ? 'Review' : 'Ask now']),
+      ]);
+      healthSlot.replaceChildren(el('div', { class: 'card health-qs-card' + (gap ? ' health-qs-card--todo' : ''), style: 'margin-top:var(--space-4)' }, [
+        el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Health questions — ask the patient']),
+        el('p', { class: 'subtle small', style: 'margin:0 0 var(--space-3)' }, [
+          gap
+            ? 'Registered at the check-in desk with the basics only. Go through the medical and dental questions with the patient here, then sign them off.'
+            : 'Asked and saved. The dentist and hygienist will see these answers.',
+        ]),
+        el('div', { class: 'health-q-rows' }, [
+          row('medical_history', 'Medical history', medDone),
+          row('dental_history', 'Dental history', dentalDone),
+        ]),
+      ]));
+    }
 
     // Whatever is typed in the vitals fields right now — routing saves this
     // first so the vitals gate sees the reading the nurse just took.
@@ -405,8 +464,15 @@ export function renderEmt(ctx, params = {}) {
       style: 'margin-top:var(--space-2); color:var(--warning)',
     }, ['Enter a blood pressure or pulse above to sign off.']);
     function gateRouteBtns() {
-      const ready = vitalsOnFile || !!sys.value.trim() || !!hr.value.trim();
+      const vitalsReady = vitalsOnFile || !!sys.value.trim() || !!hr.value.trim();
+      // v0.0.26: and the health questions asked, for a desk walk-in.
+      const healthReady = !p.health_pending;
+      const ready = vitalsReady && healthReady;
       routeBtns.forEach((b) => { b.disabled = !ready; });
+      vitalsGateNote.textContent = !vitalsReady && !healthReady
+        ? 'Enter a blood pressure or pulse above to sign off, and ask the health questions.'
+        : !healthReady ? 'Ask the patient the health questions above (Ask now) to sign off.'
+          : 'Enter a blood pressure or pulse above to sign off.';
       vitalsGateNote.style.display = ready ? 'none' : '';
     }
     const routeBtn = (attrs, kids) => { const b = el('button', attrs, kids); routeBtns.push(b); return b; };
@@ -487,6 +553,7 @@ export function renderEmt(ctx, params = {}) {
     const nextStepSlot = el('div', {});
     function paintNextStep() { nextStepSlot.replaceChildren(nextStepBodyFor()); gateRouteBtns(); }
     paintNextStep();
+    paintHealth();
     [sys, hr].forEach((inp) => inp.addEventListener('input', gateRouteBtns));
     // Kept in reach at the foot of the screen: sign-off used to sit some
     // 1,700px down, past the whole health history.
@@ -545,7 +612,9 @@ export function renderEmt(ctx, params = {}) {
         readOnly ? null : el('button', { class: 'btn btn--soft btn--block', style: 'margin-top:var(--space-3)', onClick: save }, [icon('save', { size: 16 }), 'Save vitals']),
       ]),
 
-      historyPanel,
+      healthSlot,
+
+      historySlot,
 
       nextStep,
     ]));

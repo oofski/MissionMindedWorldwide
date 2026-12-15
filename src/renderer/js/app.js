@@ -17,6 +17,8 @@ import { renderEmt } from './views/emt.js';
 import { renderCheckout } from './views/checkout.js';
 import { renderHygienist } from './views/hygienist.js';
 import { renderManagement } from './views/management.js';
+import { installInteractionWatch, screenBusy, liveWait, keepScroll, LIVE_RETRY_MS } from './liveRefresh.js';
+import { startWaitTicker } from './waitTimes.js';
 
 const appRoot = document.getElementById('app');
 
@@ -199,33 +201,66 @@ function navigate(name, params = {}) {
   }
   lastNav = { name, params };
   detailOpen = !!(params && params.id); // a view entered with an id opens a detail
+  // A screen just opened holds fresh data: the next background repaint is
+  // counted from now (v0.0.26).
+  live.pending = false;
+  live.lastRepaint = Date.now();
   renderShell(name, view.render(ctx, params));
 }
 
 // v1.1.0: when cloud sync pulls new data, refresh the current list view so the
 // queue visibly "moves through" across stations without a manual refresh.
+// v0.0.26: calmly (liveRefresh.js). A sync cycle runs every few seconds, and
+// each one that brought anything used to repaint the screen there and then —
+// the list jumped every 5 to 15 seconds and a name typed into the search was
+// thrown away. Now the changes are noted, and the screen is repainted once,
+// at most every 30 seconds, when nobody has touched it for a little while and
+// nothing on it would be lost.
+const live = { pending: false, lastRepaint: Date.now(), timer: null };
+installInteractionWatch();
+function liveRepaintable() {
+  if (!store.user || !LIVE_VIEWS.has(lastNav.name)) return false;
+  // The check-in kiosk is up (full screen; lastNav still names the screen it
+  // was opened from): repainting that screen threw a patient out of the form
+  // whenever anything synced in from another station.
+  if (appRoot.className === 'app-fullscreen') return false;
+  // Never repaint over an open patient detail/chart (whether reached by nav or
+  // an internal detail() call) — the queue reloads when it is gone back to.
+  if (detailOpen || (lastNav.params && lastNav.params.id)) return false;
+  const view = VIEWS[lastNav.name];
+  return !!(view && view.roles.includes(store.user.role));
+}
+function scheduleLive(ms) {
+  if (live.timer) clearTimeout(live.timer);
+  live.timer = setTimeout(runLive, ms);
+  if (live.timer && typeof live.timer.unref === 'function') live.timer.unref();
+}
+function runLive() {
+  live.timer = null;
+  if (!live.pending) return;
+  if (!liveRepaintable()) { live.pending = false; return; }
+  const wait = liveWait(Date.now(), live.lastRepaint);
+  if (wait > 0) { scheduleLive(wait); return; }
+  // Only hold off when there is something to LOSE: a dialog, a field being
+  // typed in, a search typed and left, names offered to pick from. (An empty
+  // scan box with the cursor parked in it is not one — the three station
+  // queues autofocus theirs.)
+  if (screenBusy(document)) { scheduleLive(LIVE_RETRY_MS); return; }
+  live.pending = false;
+  live.lastRepaint = Date.now();
+  const before = appRoot.querySelector('.main-scroll');
+  const top = before ? before.scrollTop : 0;
+  renderShell(lastNav.name, VIEWS[lastNav.name].render(ctx, lastNav.params));
+  keepScroll(appRoot.querySelector('.main-scroll'), top);
+}
 if (api.onCloudChanged) {
   api.onCloudChanged(() => {
-    if (!store.user || !LIVE_VIEWS.has(lastNav.name)) return;
-    // The check-in kiosk is up (full screen; lastNav still names the screen it
-    // was opened from): repainting that screen threw a patient out of the form
-    // whenever anything synced in from another station.
-    if (appRoot.className === 'app-fullscreen') return;
-    // Never repaint over an open patient detail/chart (whether reached by nav or
-    // an internal detail() call), or someone typing, or with a dialog open.
-    if (detailOpen || (lastNav.params && lastNav.params.id)) return;
-    // Only hold off when there is something to LOSE. This used to skip whenever
-    // any field had focus, which silently killed live refresh on the three
-    // station queues: their scan box autofocuses, so a parked, empty cursor
-    // looked identical to someone mid-sentence.
-    const ae = document.activeElement;
-    const hasDraft = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && String(ae.value || '').trim() !== '';
-    if (hasDraft) return;
-    if (document.querySelector('.modal-overlay, .modal')) return;
-    const view = VIEWS[lastNav.name];
-    if (view && view.roles.includes(store.user.role)) renderShell(lastNav.name, view.render(ctx, lastNav.params));
+    live.pending = true;
+    if (!live.timer) scheduleLive(0);
   });
 }
+// The running wait timers on the queues and the board (waitTimes.js).
+startWaitTicker();
 
 function renderFullscreen(node) {
   clear(appRoot);

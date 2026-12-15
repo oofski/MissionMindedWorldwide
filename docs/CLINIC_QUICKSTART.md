@@ -1,4 +1,4 @@
-# Mission Minded — quick start for a clinic day (app 0.0.25)
+# Mission Minded — quick start for a clinic day (app 0.0.26)
 
 The one page to hand whoever sets the laptops up. The details are in
 [CLOUD_SETUP.md](CLOUD_SETUP.md).
@@ -8,7 +8,7 @@ There are two version numbers, and they are **separate**:
 
 | What | Looks like | Where you see it |
 |---|---|---|
-| **The app** on each laptop | `0.0.25` | Bottom of the sidebar: **App 0.0.25** |
+| **The app** on each laptop | `0.0.26` | Bottom of the sidebar: **App 0.0.26** |
 | **The sync server** (internet or clinic network) | `1.10.0` | Admin → Cloud says when it needs updating |
 
 So "0.0.22" and "1.7"/"1.8"/"1.9" are not two versions of the same thing: the first
@@ -22,7 +22,7 @@ app version** — check the sidebar on each before the clinic opens.
   presses it). The records stay as they are.
 - On a Mac, download the new version from the releases page and drag it to
   Applications, replacing the old copy.
-- With no internet: put the installer on a USB stick, press the **App 0.0.25** button
+- With no internet: put the installer on a USB stick, press the **App 0.0.26** button
   (top right, or the bottom of the sidebar) and use **From USB / folder**.
 - After the app is updated, Admin → Cloud may offer **Update the sync server** —
   do that too (internet server only; it needs a Cloudflare token, as at setup).
@@ -95,7 +95,7 @@ each other's change — one closes while another, not knowing, reopens — **reg
 stays closed**, whatever the laptops' clocks say; an administrator then reopens it,
 knowing. A reopen made after hearing of a close always undoes it.
 
-Every laptop must run **0.0.25** — an older one does not know the switch. On its first
+Every laptop must run **0.0.25 or later** — an older one does not know the switch. On its first
 start, an updated laptop reads the clinic from the server once more (it may take a
 minute), so a switch thrown while it was still on 0.0.24 reaches it too.
 
@@ -111,9 +111,41 @@ not a UPC), never the name or date of birth.
 - **Add filling / Add extraction** for each tooth, and mark each **This visit** or
   **Future visit**. A future one is kept for the patient's next clinic, where the
   chart shows it under *Still to do from an earlier visit*.
-- **Move Patient to Treatment Waiting** needs this visit's treatment chosen. The
-  *Treatment waiting* list is in the order patients were moved there, says what each
-  needs (Filling / Extraction), and filters to only fillings or only extractions.
+- **Move Patient to Treatment Waiting** is for a filling, an extraction or other work
+  at a treatment chair. A patient who needs only a **cleaning** goes to the hygienist:
+  press **Send to the hygienist** (beside it), or choose it when Move to Treatment
+  Waiting asks — it can also finish the visit there when nothing more is needed. The
+  hygienist completes a cleaning on the **Cleanings** screen; a cleaning patient
+  tapped on the Dashboard opens there.
+- The *Treatment waiting* list is in the order patients were moved there, says what
+  each needs (Filling / Extraction), and filters to only fillings or only extractions.
+
+## 6a. Walk-ins: the nurse asks the health questions at Vitals
+- A patient registered **on site** (the check-in screen, or **Returning patient**)
+  gives only the basics there: name, contact details, what they need today and the
+  consent. The front desk is not asked to take a medical history.
+- At **Vitals** the patient is marked **Health Qs**, and the screen shows **Health
+  questions — ask the patient**: press **Ask now** for the medical history and then the
+  dental history (the same questions as the check-in form). The patient cannot be
+  signed off until both are done, and their vitals recorded.
+- Patients who **pre-register online** answer the questions themselves, as before.
+- **Update the Vitals laptops before (or with) the check-in laptops.** A Vitals laptop
+  still on 0.0.25 does not know about the health questions: it neither shows them nor
+  holds the sign-off, so a walk-in checked in on 0.0.26 could be sent on with no
+  medical history.
+- For a self-service kiosk where patients answer for themselves, an administrator sets
+  Admin → Events → (edit the event) → **Health questions for walk-ins are asked by** →
+  *The patient, at check-in*.
+
+## 6b. Who waited longest
+- Every queue — Vitals, Dental Triage, Cleanings, Check-Out and each column of the
+  Dashboard — lists the **longest wait first: the top of the list goes next**. A new
+  patient joins at the bottom.
+- Each row shows when the patient **arrived** and a **wait timer** that keeps counting
+  (amber after 30 minutes, red after an hour). A pre-registered patient's clock starts
+  when the front desk confirms them, not when they filled the form in.
+- The screens refresh themselves at most every 30 seconds, and never while someone is
+  typing a name, choosing from a list, or has a window open — a search is not wiped.
 
 ## 7. The exit survey is anonymous
 The answers are never saved with the patient's name or record — each laptop only adds

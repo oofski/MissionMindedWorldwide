@@ -781,6 +781,28 @@ export function dentalHistorySection(initial = {}, { staff = false, includeVisit
   };
 }
 
+// v0.0.26: "What do you need today?" on its own — the one dental question a
+// walk-in answers at check-in when the nurse asks the health questions at
+// Vitals. collect() returns { visit_type, may_need_extraction }, or false.
+export function visitTypeSection(initial = {}) {
+  const dh = initial || {};
+  const visit = visitScale(dh.visit_type);
+  const peek = () => {
+    const v = visit.get();
+    return v ? { visit_type: v.key, may_need_extraction: v.surgery ? 'yes' : 'no' } : {};
+  };
+  const baseline = JSON.stringify(peek());
+  return {
+    node: visit.node,
+    isDirty: () => JSON.stringify(peek()) !== baseline,
+    initial: () => JSON.parse(baseline),
+    collect: () => {
+      if (!visit.get()) { toast(L({ en: 'Please choose what you need today.', es: 'Por favor elija qué necesita hoy.', ru: 'Пожалуйста, выберите, что вам нужно сегодня.' }), 'error'); return false; }
+      return peek();
+    },
+  };
+}
+
 // "What do you need today?" on a 1–4 slider. Options 1 & 2 (extraction) add the
 // oral-surgery consent (may_need_extraction='yes').
 function visitScale(storedKey) {

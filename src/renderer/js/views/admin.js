@@ -515,6 +515,13 @@ export function renderAdmin(ctx, params = {}) {
       dateNote.style.display = msg ? '' : 'none';
       dateNote.lastChild.textContent = msg;
     };
+    // v0.0.26: who asks a walk-in the health questions. Pre-registered
+    // patients answer them on the online form either way.
+    const walkinHealth = el('select', { class: 'input select walkin-health' }, [
+      el('option', { value: 'vitals' }, ['The nurse at Vitals — check-in takes only the basics (recommended)']),
+      el('option', { value: 'checkin' }, ['The patient, at check-in — the whole questionnaire (self-service kiosk)']),
+    ]);
+    walkinHealth.value = e.walkin_health === 'checkin' ? 'checkin' : 'vitals';
     slotsOn.addEventListener('change', () => { slotRow.style.display = slotsOn.checked ? '' : 'none'; paintDateNote(); });
     start.addEventListener('change', () => { if (end.value && start.value && end.value < start.value) end.value = start.value; paintDateNote(); });
     end.addEventListener('change', paintDateNote);
@@ -530,6 +537,11 @@ export function renderAdmin(ctx, params = {}) {
         cities,
         el('span', { class: 'field-hint' }, ['Leave empty to let patients type their city. "Other" is always offered.']),
       ]),
+      el('label', { class: 'field span-2' }, [
+        el('span', { class: 'field-label' }, ['Health questions for walk-ins are asked by']),
+        walkinHealth,
+        el('span', { class: 'field-hint' }, ['Walk-ins registered on site: with the nurse at Vitals, the check-in screen asks only name, contact details, what they need today and the consents, and Vitals cannot sign the patient off until the medical and dental questions are asked. Patients who pre-register online answer the questions themselves.']),
+      ]),
       el('div', { class: 'field span-2 slots-field' }, [
         el('label', { class: 'check-row', style: 'display:flex;gap:8px;align-items:center' }, [slotsOn,
           el('span', { class: 'field-label', style: 'margin:0' }, ['Pre-registration time slots: patients choose an arrival time'])]),
@@ -544,6 +556,7 @@ export function renderAdmin(ctx, params = {}) {
         name: name.value.trim(), location: loc.value.trim(), start_date: start.value, end_date: end.value, languages: Array.from(enabled).join(',') || 'en',
         cities: cities.value.split(/\r?\n/).map((c) => c.trim()).filter(Boolean),
         slots: slotsOn.checked ? { start: slotStart.value, end: slotEnd.value, per_hour: Number(slotPer.value) } : null,
+        walkin_health: walkinHealth.value,
       }),
     };
   }

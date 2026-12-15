@@ -10,7 +10,7 @@ import { bloodThinnerText } from '../medFlags.js';
 import { store } from '../store.js';
 import { statusPill } from './dashboard.js';
 import { scanBox } from '../components/wristband.js';
-import { sortedByName } from '../patientSort.js';
+import { sortedByWait, waitCell, waitOrderNote, arrivedAt } from '../waitTimes.js';
 import { toothList } from '../../i18n/dentalLists.js';
 
 // Cleaning options a hygienist performs (mirrors the provider's cleaning set).
@@ -43,7 +43,16 @@ export function renderHygienist(ctx, params = {}) {
     // or 'treatment_waiting' — examined at Dental Triage and waiting for a
     // chair, which a 'both' patient can be while still due a cleaning) AND they
     // were routed to the hygienist. Checked-in patients stay with the EMT.
-    const forCleaning = sortedByName(live.filter((p) => routedToHygienist(p) && ['triaged', 'treatment_waiting', 'in_treatment'].includes(p.status)));
+    // v0.0.26: longest wait first — from when they were sent for the cleaning
+    // — the top going next (it was A–Z).
+    const sentAt = (p) => p.routed_at || p.vitals_at || arrivedAt(p);
+    // Still waiting for their cleaning first (the next to call at the top);
+    // then those being seen — on this chair, or a dentist's — or whose
+    // cleaning is already on the chart while they wait for a treatment chair.
+    const routed = live.filter((p) => routedToHygienist(p) && ['triaged', 'treatment_waiting', 'in_treatment'].includes(p.status));
+    const waitingForCleaning = (p) => p.status === 'triaged' || (p.status === 'treatment_waiting' && !p.cleaning_on_chart);
+    const forCleaning = [...sortedByWait(routed.filter(waitingForCleaning), sentAt), ...sortedByWait(routed.filter((p) => !waitingForCleaning(p)), sentAt)];
+    const nWaitingClean = routed.filter(waitingForCleaning).length;
     // A patient waiting for a treatment chair stays in this list after their
     // cleaning is saved — the visit is not over until the dentist's treatment
     // — so the row says a cleaning is on the chart, or it could be done twice.
@@ -60,6 +69,9 @@ export function renderHygienist(ctx, params = {}) {
         routedToHygienist(p) ? el('span', { class: 'pill pill--teal' }, [icon('sparkle', { size: 12 }), 'Cleaning']) : el('span', { class: 'subtle small' }, ['—']),
         cleaningOnChart(p) ? el('span', { class: 'pill pill--warning', style: 'margin-left:6px' }, [icon('alert', { size: 12 }), 'Cleaning on chart — check before starting']) : null,
       ]),
+      el('td', { class: 'wait-col' }, [waitingForCleaning(p)
+        ? waitCell(p, { since: sentAt })
+        : waitCell(p, { since: sentAt, timer: false, seen: p.status === 'in_treatment' ? 'Being seen' : 'Cleaning on chart' })]),
       el('td', {}, [statusPill(p.status, p)]),
       el('td', {}, [el('button', { class: 'btn btn--primary btn--sm', onClick: (e) => { e.stopPropagation(); detail(p.id); } }, ['Open', icon('chevron', { size: 15 })])]),
     ]));
@@ -72,10 +84,11 @@ export function renderHygienist(ctx, params = {}) {
       el('div', { style: 'margin-bottom:var(--space-4)' }, [scanBox({ onFound: (pt) => detail(pt.id) })]),
       el('div', { class: 'card' }, [
         el('div', { class: 'card-title' }, [icon('sparkle', { size: 15 }), 'Routed for cleaning']),
+        nWaitingClean > 1 ? waitOrderNote('Longest wait first — the top of the list goes next. Patients already being seen follow.') : null,
         el('div', { class: 'data-table-wrap' }, [
           el('table', { class: 'data-table' }, [
-            el('thead', {}, [el('tr', {}, ['Patient', 'Age', 'Complaint', 'Cleaning', 'Status', ''].map((h) => el('th', {}, [h])))]),
-            el('tbody', {}, rows.length ? rows : [el('tr', {}, [el('td', { colspan: 6, class: 'empty' }, ["No patients sent to the hygienist yet — they'll appear here once the EMT signs them off."])])]),
+            el('thead', {}, [el('tr', {}, ['Patient', 'Age', 'Complaint', 'Cleaning', 'Waiting', 'Status', ''].map((h) => el('th', {}, [h])))]),
+            el('tbody', {}, rows.length ? rows : [el('tr', {}, [el('td', { colspan: 7, class: 'empty' }, ["No patients sent to the hygienist yet — they'll appear here once the EMT signs them off."])])]),
           ]),
         ]),
       ]),

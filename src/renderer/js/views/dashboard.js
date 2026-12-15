@@ -6,6 +6,8 @@ import { icon } from '../icons.js';
 import { STATUS_LABELS } from '../../i18n/dentalLists.js';
 import { openPatientInfo } from '../components/patientHistory.js';
 import { checkinButton, regSwitchButton, regClosedBanner, registrationClosed, CLOSED_TOAST } from '../components/registrationSwitch.js';
+import { arrivedAt, byWait, clockText, waitTimer } from '../waitTimes.js';
+import { idleForRefresh } from '../liveRefresh.js';
 
 // The clinic pipeline as visual columns — where every patient physically is,
 // live. Computed from each patient's status + route + whether vitals are in.
@@ -38,41 +40,30 @@ function stageOf(p) {
 }
 // The KPI tile and journey step for status in_treatment (see statCards).
 const WITH_PROVIDER = 'With a provider';
-function minsSince(iso) {
-  if (!iso) return null;
-  const ms = Date.now() - new Date(iso).getTime();
-  if (isNaN(ms)) return null;
-  return Math.max(0, Math.round(ms / 60000));
-}
-const waitLabel = (m) => (m == null ? '' : (m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`));
-// Minutes between two timestamps (to defaults to now) — for the board's time tags.
-function elapsedMins(fromIso, toIso) {
-  if (!fromIso) return null;
-  const to = toIso ? new Date(toIso).getTime() : Date.now();
-  const ms = to - new Date(fromIso).getTime();
-  if (isNaN(ms)) return null;
-  return Math.max(0, Math.round(ms / 60000));
-}
-// When does a patient's clinic clock start? A pre-registered patient filled the
-// form online — often days ahead — but hasn't physically arrived until they're
-// taken to Vitals. So their total time only starts at Vitals, not at pre-reg.
-// Walk-ins start at check-in (created_at). Returns null while a pre-reg patient
-// is still waiting to arrive, which suppresses the time chips entirely.
+// When does a patient's clinic clock start? When they arrived (waitTimes.js):
+// a walk-in at check-in; a patient who pre-registered online — often days
+// ahead — when the front desk confirmed them, or else at Vitals. Null while a
+// pre-registered patient has not arrived, which leaves the time tags off.
 function clockStart(p) {
-  if (p.preregistered && !p.has_vitals) return null; // pre-reg, not yet arrived
-  if (p.preregistered) return p.vitals_at || p.created_at; // clock starts at Vitals
-  return p.created_at;
+  return arrivedAt(p);
 }
 // Best-available timestamp for when the patient entered their CURRENT stage.
 function stageEnteredAt(p) {
-  if (p.status === 'dismissed') return p.dismissed_at || p.routed_at || p.vitals_at || p.created_at;
+  const from = arrivedAt(p) || p.created_at;
+  if (p.status === 'dismissed') return p.dismissed_at || p.routed_at || p.vitals_at || from;
   // Waiting for a chair, or taken into one from that wait: the clock for this
   // stage starts when Dental Triage handed them on.
-  if (p.status === 'treatment_waiting' || (p.status === 'in_treatment' && p.treatment_waiting_at)) return p.treatment_waiting_at || p.routed_at || p.vitals_at || p.created_at;
-  if (p.status === 'completed' || p.status === 'in_treatment' || p.status === 'triaged') return p.routed_at || p.vitals_at || p.created_at;
-  if (p.preregistered && !p.has_vitals) return null; // pre-reg not arrived — clock not started
-  return p.has_vitals ? (p.vitals_at || p.created_at) : p.created_at; // checked_in
+  if (p.status === 'treatment_waiting' || (p.status === 'in_treatment' && p.treatment_waiting_at)) return p.treatment_waiting_at || p.routed_at || p.vitals_at || from;
+  if (p.status === 'completed') return p.completed_at || p.routed_at || p.vitals_at || from;
+  if (p.status === 'in_treatment' || p.status === 'triaged') return p.routed_at || p.vitals_at || from;
+  if (!arrivedAt(p)) return null; // pre-reg not arrived — clock not started
+  return p.has_vitals ? (p.vitals_at || arrivedAt(p)) : arrivedAt(p); // checked_in
 }
+
+// Where the board was scrolled to — sideways, and down each column — kept
+// across its reloads and across a live repaint, which builds a new board
+// (v0.0.26: each one snapped it back to the first column).
+const boardScroll = { left: 0, tops: [] };
 
 export function renderDashboard(ctx) {
   const root = el('div', { class: 'view' });
@@ -216,7 +207,11 @@ export function renderDashboard(ctx) {
       } else if (p.status === 'triaged' || p.status === 'treatment_waiting' || p.status === 'in_treatment') {
         // Still with a provider — including waiting for a treatment chair,
         // which must never open Check-Out.
-        if (store.can('admin', 'doctor')) go('provider');
+        // v0.0.26: a patient sent to the hygienist opens on the Cleanings
+        // screen, where a cleaning is finished. Opened at Dental Triage, the
+        // chart's next step asked for a treatment the patient did not need.
+        if (p.route === 'hygienist' && store.can('admin', 'hygienist')) go('hygienist');
+        else if (store.can('admin', 'doctor')) go('provider');
         else if (store.can('admin', 'hygienist')) go('hygienist');
         else if (canEmt) go('emt');
         else if (canRecords) go('records');
@@ -281,6 +276,20 @@ export function renderDashboard(ctx) {
     // ---- Live CRM board ----
     const groups = {}; STAGES.forEach((s) => { groups[s.key] = []; });
     patients.forEach((p) => { groups[stageOf(p)].push(p); });
+    // v0.0.26: each column longest wait first — the top goes next — where it
+    // was newest check-in first, and a new arrival pushed everyone down.
+    // The last column: those still waiting for check-out first, the longest
+    // wait at the top; then those who have left, the most recent first.
+    STAGES.forEach((s) => {
+      if (s.key === 'done') {
+        const t = (p) => { const v = new Date(p.dismissed_at || p.completed_at || 0).getTime(); return isNaN(v) ? 0 : v; };
+        const all = groups[s.key];
+        groups[s.key] = [
+          ...all.filter((p) => p.status === 'completed').sort(byWait(stageEnteredAt)),
+          ...all.filter((p) => p.status !== 'completed').sort((a, b) => t(b) - t(a)),
+        ];
+      } else groups[s.key].sort(byWait(stageEnteredAt));
+    });
 
     const crmCard = (p) => {
       const foot = [];
@@ -290,22 +299,27 @@ export function renderDashboard(ctx) {
       if (p.status === 'checked_in' && p.arrived_at) foot.push(el('span', { class: 'crm-chip crm-chip--ok', title: 'Front desk confirmed this patient is here' }, [icon('check', { size: 10 }), 'Here']));
       if (p.status === 'dismissed' && p.left_early_reason) foot.push(el('span', { class: 'crm-chip crm-chip--warn', title: `Checked out before the visit was finished — ${p.left_early_reason}` }, [icon('alert', { size: 10 }), 'Left early']));
       else if (p.status === 'dismissed') foot.push(el('span', { class: 'crm-chip crm-chip--left', title: 'Checked out — the patient has left' }, [icon('check', { size: 10 }), 'Left']));
-      // Two time tags: total time and time at the current stage. Pre-registered
-      // patients don't start the clock until they arrive at Vitals, so both are
-      // suppressed (clockStart/stageEnteredAt return null) until then.
+      // Two time tags: when they arrived with the total time since, and the
+      // time at the current stage — both counting on screen (waitTimes.js).
+      // A pre-registered patient's clock starts when they arrive, so both are
+      // left off (clockStart/stageEnteredAt return null) until then.
       const endIso = p.status === 'dismissed' ? p.dismissed_at : null;
-      const total = elapsedMins(clockStart(p), endIso);
-      const stage = elapsedMins(stageEnteredAt(p), endIso);
-      if (total != null) foot.push(el('span', { class: 'crm-chip', title: 'Total time since arrival at Vitals' }, [icon('calendar', { size: 10 }), waitLabel(total) + ' total']));
+      const start = clockStart(p);
+      const stageFrom = stageEnteredAt(p);
+      if (start) {
+        foot.push(el('span', { class: 'crm-chip crm-chip--arrived', title: `Arrived ${clockText(start)} — total time in the clinic` }, [
+          icon('calendar', { size: 10 }), `${clockText(start)} · `, waitTimer(start, { suffix: ' total', until: endIso }),
+        ]));
+      }
       // Nothing records the moment a patient leaves Treatment Waiting for a
       // chair, so the In treatment column's clock runs from when Dental Triage
       // parked them — the wait included — and says so rather than "here".
       const sinceTriage = stageOf(p) === 'treatment';
-      if (stage != null) {
+      if (stageFrom) {
         foot.push(el('span', {
           class: 'crm-chip crm-chip--stage',
           title: sinceTriage ? 'Time since Dental Triage moved them to Treatment waiting, the wait for a chair included' : 'Time at this stage',
-        }, [waitLabel(stage) + (sinceTriage ? ' since triage' : ' here')]));
+        }, [waitTimer(stageFrom, { suffix: sinceTriage ? ' since triage' : ' here', until: endIso })]));
       }
       if (p.on_thinner) foot.push(el('span', { class: 'crm-chip crm-chip--warn', title: 'On blood thinner — verify before extraction' }, ['Thinner']));
       if (p.unsigned) foot.push(el('span', { class: 'crm-chip crm-chip--warn', title: 'Completed without the provider\'s signature — sign it on the chart' }, [icon('pen', { size: 10 }), 'Not signed']));
@@ -328,6 +342,13 @@ export function renderDashboard(ctx) {
       el('div', { class: 'crm-col-body' }, groups[s.key].length ? groups[s.key].map(crmCard) : [el('div', { class: 'crm-empty' }, ['No patients here.'])]),
     ])));
 
+    // The board scrolls sideways and each column down: kept across a reload,
+    // which rebuilds them (v0.0.26 — it snapped back to the first column).
+    const oldBoard = root.querySelector('.crm-board');
+    if (oldBoard) {
+      boardScroll.left = oldBoard.scrollLeft;
+      boardScroll.tops = Array.from(oldBoard.querySelectorAll('.crm-col-body')).map((c) => c.scrollTop);
+    }
     // mount() clears + skips null children.
     mount(root,
       el('div', { class: 'view-head' }, [
@@ -372,20 +393,33 @@ export function renderDashboard(ctx) {
 
       el('div', { class: 'section-title-row' }, [
         el('h2', { class: 'section-title' }, ['Patient flow']),
-        el('span', { class: 'live-badge' }, [el('span', { class: 'dot' }), 'Live']),
+        el('div', { class: 'board-head-right' }, [
+          el('span', { class: 'subtle small board-order-note' }, ['Longest wait at the top of each column — the top goes next.']),
+          el('span', { class: 'live-badge' }, [el('span', { class: 'dot' }), 'Live']),
+        ]),
       ]),
       el('div', { class: 'card crm-card-wrap' }, [board]),
       !patients.length ? el('p', { class: 'muted', style: 'margin-top:10px' }, ['No patients checked in yet — tap “Start patient check-in” to begin.']) : null,
     );
+    board.scrollLeft = boardScroll.left;
+    board.addEventListener('scroll', () => { boardScroll.left = board.scrollLeft; }, { passive: true });
+    board.querySelectorAll('.crm-col-body').forEach((c, i) => {
+      if (boardScroll.tops[i]) c.scrollTop = boardScroll.tops[i];
+      c.addEventListener('scroll', () => { boardScroll.tops[i] = c.scrollTop; }, { passive: true });
+    });
   }
 
   load().catch((e) => ctx.toast(e.message, 'error'));
   // Live refresh so the board reflects where patients are without a manual reload.
   // unref() keeps this from holding the process open in the test harness.
+  // v0.0.26: once a minute, and only when nobody is using the screen — a sync
+  // from another station repaints it too (app.js), and the two together made
+  // the board jump every few seconds. The time tags count on by themselves.
   const timer = setInterval(() => {
     if (!root.isConnected) { clearInterval(timer); return; }
+    if (!idleForRefresh(document)) return;
     load().catch(() => {});
-  }, 15000);
+  }, 60000);
   if (timer && typeof timer.unref === 'function') timer.unref();
   return root;
 }

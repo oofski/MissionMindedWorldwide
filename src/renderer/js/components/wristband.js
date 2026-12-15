@@ -299,7 +299,10 @@ export function scanBox({ onFound, onName = null, label = 'Scan wristband', auto
   ]);
   const box = el('div', { class: 'scan-wrap' }, [bar, picks]);
 
-  if (autofocus) setTimeout(() => input.focus(), 30);
-  box.focusInput = () => input.focus();
+  // preventScroll (v0.0.26): a queue repainted while someone reads half-way
+  // down it is put back where they were — the box taking focus used to
+  // scroll it back to the top.
+  if (autofocus) setTimeout(() => input.focus({ preventScroll: true }), 30);
+  box.focusInput = () => input.focus({ preventScroll: true });
   return box;
 }

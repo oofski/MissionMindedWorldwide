@@ -14,6 +14,19 @@ const db = require('../src/main/db.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'uih-'));
 const DB_PATH = db.init(tmp);
+// v0.0.26: a walk-in gives only the basics at check-in, and the nurse asks the
+// health questions at Vitals — unless the event has the patient answer them at
+// check-in (walkin_health 'checkin', a self-service kiosk). The checks below
+// were written for the whole questionnaire at check-in, which an event can
+// still choose; so every event here is made that way unless a check says
+// otherwise, and the v0.0.26 checks set the default (Vitals) themselves.
+const createEventAsWritten = db.createEvent;
+db.createEvent = (actor, data = {}) => createEventAsWritten(actor, { walkin_health: 'checkin', ...(data || {}) });
+{
+  const h = new (require('better-sqlite3'))(DB_PATH);
+  h.prepare("UPDATE events SET walkin_health = 'checkin'").run();
+  h.close();
+}
 
 // v0.0.5: the bootstrap administrator is seeded again, so the harness signs in
 // with the shipped credential rather than creating one — which means every run
@@ -2129,14 +2142,25 @@ async function main() {
     const namesIn = (node) => Array.from(node.querySelectorAll('td strong, .arrival-row strong')).map((e) => e.textContent.split(',')[0]);
     const isSorted = (arr) => arr.every((v, i) => i === 0 || arr[i - 1].localeCompare(v, undefined, { sensitivity: 'base' }) <= 0);
 
+    // v0.0.26: a queue someone works down runs longest wait first — the top
+    // goes next — so the times are set apart, in an order that is not A–Z.
+    {
+      const rawA = rawDb();
+      const setRouted = (last, at) => rawA.prepare('UPDATE triage SET routed_at = ? WHERE patient_id = (SELECT id FROM patients WHERE last_name = ? AND event_id = ?)').run(at, last, evA.id);
+      const setDone = (last, at) => rawA.prepare('UPDATE treatments SET completed_at = ? WHERE patient_id = (SELECT id FROM patients WHERE last_name = ? AND event_id = ?)').run(at, last, evA.id);
+      setRouted('Zeller', '2026-12-05T09:00:00.000Z'); setRouted('Mendez', '2026-12-05T09:05:00.000Z'); setRouted('Abbott', '2026-12-05T09:10:00.000Z');
+      setRouted('Yates', '2026-12-05T09:01:00.000Z'); setRouted('Baker', '2026-12-05T09:20:00.000Z');
+      setDone('Quinn', '2026-12-05T10:00:00.000Z'); setDone('Carver', '2026-12-05T10:30:00.000Z');
+      rawA.close();
+    }
     const views = [
-      ['emt.js', 'renderEmt', 'Vitals'],
-      ['hygienist.js', 'renderHygienist', 'Cleanings'],
-      ['provider.js', 'renderProvider', 'Dental Triage'],
-      ['checkout.js', 'renderCheckout', 'Check-Out'],
-      ['records.js', 'renderRecords', 'Records'],
+      ['emt.js', 'renderEmt', 'Vitals', null],
+      ['hygienist.js', 'renderHygienist', 'Cleanings', ['Zeller', 'Mendez', 'Abbott']],
+      ['provider.js', 'renderProvider', 'Dental Triage', ['Yates', 'Baker']],
+      ['checkout.js', 'renderCheckout', 'Check-Out', ['Quinn', 'Carver']],
+      ['records.js', 'renderRecords', 'Records', null],
     ];
-    for (const [file, fn, label] of views) {
+    for (const [file, fn, label, waitOrder] of views) {
       const mod = await import(`../src/renderer/js/views/${file}`);
       const node = mod[fn](ctxA, {});
       document.body.append(node);
@@ -2147,7 +2171,15 @@ async function main() {
         .map((g) => Array.from(g.querySelectorAll('strong')).map((e) => e.textContent.split(',')[0]))
         .map((names) => names.filter((n) => /Zeller|Abbott|Mendez|Yates|Baker|Quinn|Carver/.test(n)))
         .filter((names) => names.length > 1);
-      log(groups.length > 0 && groups.every(isSorted), `v1.6.4: the ${label} list is in A–Z order by surname`);
+      if (!waitOrder) {
+        // Records is looked things up in; at Vitals these patients have all
+        // been sent on, and those are listed A–Z after the ones still waiting.
+        log(groups.length > 0 && groups.every(isSorted), `v1.6.4: the ${label} list is in A–Z order by surname`);
+      } else {
+        const first = groups[0] || [];
+        log(JSON.stringify(first) === JSON.stringify(waitOrder) && !isSorted(first) && /Longest wait first/.test(node.textContent),
+          `v0.0.26: the ${label} queue is longest wait first, the top going next, and says so (${first.join(', ')})`);
+      }
     }
 
     // A treatment note has to say who provided the care.
@@ -4604,7 +4636,8 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
     const queueB = await view('provider.js', 'renderProvider');
     const waitCard = cardTitled(queueB, 'Treatment waiting');
     const triCard = cardTitled(queueB, 'Dental Triage');
-    log(!!waitCard && /Newrec, Nora/.test(waitCard.textContent) && /waiting \d/.test(waitCard.textContent) && !!triCard && !/Newrec/.test(triCard.textContent) && /Legacy, Lena/.test(triCard.textContent),
+    const noraRow = waitCard && Array.from(waitCard.querySelectorAll('tbody tr')).find((r) => /Newrec, Nora/.test(r.textContent));
+    log(!!waitCard && !!noraRow && /^\d+m$|^\d+h \d+m$/.test((noraRow.querySelector('.wait-timer') || {}).textContent || '') && !!noraRow.querySelector('.wait-timer[data-since]') && !!triCard && !/Newrec/.test(triCard.textContent) && /Legacy, Lena/.test(triCard.textContent),
       'dental triage: the queue shows Dental Triage and Treatment waiting as separate lists, with how long each patient has waited');
     const dashB = await view('dashboard.js', 'renderDashboard');
     const colB = (label) => Array.from(dashB.querySelectorAll('.crm-col')).find((c) => c.querySelector('.crm-col-label').textContent === label);
@@ -5368,8 +5401,15 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       log(fRow0.classList.contains('tx-row--future') && fRow0._get().status === 'future', 'v0.0.24: tapping Future visit marks the row');
       btnIn(provF, /Move Patient to Treatment Waiting/).click();
       await settle();
-      log(db.getPatient(next.id).status === 'triaged' && toastTexts().some((m) => /Add the treatment for this visit/.test(m) && /Future visit/.test(m)),
-        'v0.0.24: a chart with only future work cannot be moved to Treatment Waiting — the dentist chooses this visit’s treatment, there is no undecided');
+      // v0.0.26: not a refusal any more but a choice — the hygienist, finish
+      // here, or back to the chart; it says what a Future visit row means.
+      const choiceF = document.querySelector('.modal-overlay.chair-choice');
+      const choiceFText = choiceF ? choiceF.textContent : '';
+      if (choiceF) choiceF.querySelector('[data-choice="back"]').click();
+      await settle();
+      log(db.getPatient(next.id).status === 'triaged' && /Nothing planned for a treatment chair/.test(choiceFText) && /Future visit/.test(choiceFText)
+        && !document.querySelector('.modal-overlay.chair-choice'),
+        'v0.0.24: a chart with only future work cannot be moved to Treatment Waiting — the dentist chooses this visit’s treatment, there is no undecided (v0.0.26: the choice says so, and Go back leaves the patient at Dental Triage)');
       const addCarry = Array.from(carry.querySelectorAll('.carry-row')).find((r) => /Filling #3/.test(r.textContent));
       btnIn(addCarry, /Add to this visit/).click();
       await settle(2);
@@ -5403,7 +5443,7 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       const qv = await view('provider.js', 'renderProvider');
       const wc = cardTitled(qv, 'Treatment waiting');
       const heads = Array.from(wc.querySelectorAll('thead th')).map((h) => h.textContent);
-      log(heads.join('|') === '#|Patient|Age|Complaint|Chair|Treatment|Status|', 'v0.0.24: Treatment waiting has a number and a Treatment column, before Status');
+      log(heads.join('|') === '#|Patient|Age|Complaint|Chair|Treatment|Waiting|Status|', 'v0.0.24: Treatment waiting has a number and a Treatment column, before Status (v0.0.26: and Waiting — arrived, and how long)');
       const wRows = Array.from(wc.querySelectorAll('tbody tr'));
       const rowOf = (re) => wRows.find((r) => re.test(r.textContent));
       const posOf = (re) => Number(rowOf(re).querySelector('.queue-pos').textContent);
@@ -5793,6 +5833,419 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
       db.setActiveEvent(currentUser, evB.id);
       db.deleteEvent(currentUser, restored.id, { force: true });
       db.setActiveEvent(currentUser, evB.id);
+    }
+
+    /* ---- v0.0.26: four fixes from the clinic floor ---- */
+    {
+      const ev26 = db.createEvent(currentUser, { name: 'Floor Fixes', location: 'Sandy', walkin_health: 'vitals' });
+      db.setActiveEvent(currentUser, ev26.id);
+      const i18n26 = await import('../src/renderer/js/i18n.js');
+      const T26 = i18n26.t;
+      const closeOverlays = () => $all('.modal-overlay').forEach((o) => o.remove());
+
+      /* 1. Hygiene patients are never stuck at Dental Triage. */
+      {
+        // Sent to Dental Triage, found to need only a cleaning: "Move Patient
+        // to Treatment Waiting" offers the hygienist instead of refusing.
+        const hy = mkB('Hilda', 'Hygiene', 'dentist');
+        const provH = await view('provider.js', 'renderProvider', { id: hy.id });
+        const sendBtn = provH.querySelector('.chart-to-hygienist');
+        log(!!sendBtn && !sendBtn.closest('details') && /Send to the hygienist/.test(sendBtn.textContent),
+          'v0.0.26 hygiene: Dental Triage has "Send to the hygienist" beside Move to Treatment Waiting, not under More options');
+        const prophy = Array.from(provH.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Adult prophy');
+        if (prophy) prophy.click();
+        btnIn(provH, /Move Patient to Treatment Waiting/).click();
+        await settle();
+        const ch = document.querySelector('.modal-overlay.chair-choice');
+        const chText = ch ? ch.textContent : '';
+        const hasThree = !!ch && ['hygienist', 'complete', 'back'].every((c) => ch.querySelector(`[data-choice="${c}"]`));
+        if (ch) ch.querySelector('[data-choice="hygienist"]').click();
+        await settle(20);
+        const hyA = db.getPatient(hy.id);
+        log(!!prophy && hasThree && /A cleaning only — send to the hygienist\?/.test(chText)
+          && hyA.triage.route === 'hygienist' && hyA.status !== 'treatment_waiting' && hyA.treatment && hyA.treatment.cleaning.adult_prophy === true
+          && !toastTexts().some((m) => /Add the treatment/.test(m)),
+          'v0.0.26 hygiene: a cleaning-only chart moved to Treatment Waiting is offered the hygienist (or finish, or back) — chosen, the chart is saved and the patient goes to the hygiene queue');
+        provH.remove();
+        // The hygiene station then finishes the visit — nothing asks for a treatment.
+        const cleanQ = await view('hygienist.js', 'renderHygienist');
+        const inQueue = Array.from(cleanQ.querySelectorAll('tbody tr')).some((r) => /Hygiene, Hilda/.test(r.textContent));
+        cleanQ.remove();
+        let finErr = '';
+        try { db.saveTreatment(currentUser, hy.id, { ...db.getPatient(hy.id).treatment, cleaning: { adult_prophy: true }, provider_name: 'Hy Gienist' }, 'cleaning_complete'); } catch (e) { finErr = e.message; }
+        log(inQueue && !finErr && db.getPatient(hy.id).status === 'completed',
+          'v0.0.26 hygiene: the patient is in the Cleanings queue, and the cleaning completes the visit there' + (finErr ? ' — ' + finErr : ''));
+
+        // Nothing at all planned: finish the visit here, as the choice says.
+        const nothing = mkB('Ned', 'Nothing', 'dentist');
+        const provN = await view('provider.js', 'renderProvider', { id: nothing.id });
+        btnIn(provN, /Move Patient to Treatment Waiting/).click();
+        await settle();
+        const chN = document.querySelector('.modal-overlay.chair-choice');
+        const chNText = chN ? chN.textContent : '';
+        if (chN) chN.querySelector('[data-choice="back"]').click();
+        await settle();
+        log(/Nothing planned for a treatment chair/.test(chNText) && db.getPatient(nothing.id).status === 'triaged' && !document.querySelector('.modal-overlay.chair-choice'),
+          'v0.0.26 hygiene: with nothing planned, the choice explains Treatment Waiting, and Go back leaves the patient where they were');
+        provN.remove();
+
+        // Opened at Dental Triage although booked for a cleaning: it says so,
+        // with the way to Cleanings; the board opens such a patient there.
+        const booked = mkB('Bea', 'Booked', 'hygienist');
+        let navTo = null;
+        const ctxH = { ...ctxB, navigate: (v, prm) => { navTo = [v, prm]; } };
+        const provBk = (await import('../src/renderer/js/views/provider.js')).renderProvider(ctxH, { id: booked.id });
+        document.body.append(provBk); await settle(16);
+        const bkBanner = provBk.querySelector('.at-hygienist-banner');
+        const openBtn = bkBanner && Array.from(bkBanner.querySelectorAll('button')).find((b) => /Open in Cleanings/.test(b.textContent));
+        if (openBtn) openBtn.click();
+        log(!!bkBanner && /booked for a cleaning/.test(bkBanner.textContent) && !!navTo && navTo[0] === 'hygienist' && navTo[1].id === booked.id,
+          'v0.0.26 hygiene: a cleaning patient opened at Dental Triage is told the cleaning is finished on the Cleanings screen, with a button there');
+        provBk.remove();
+        // Waiting for a chair with a filling planned: More options → Transfer
+        // to hygienist re-routes them as before, and does not take them out
+        // of the queue for a chair (a save would have).
+        const wt = mkB('Wynn', 'Waiter', 'dentist');
+        db.saveTreatment(currentUser, wt.id, { fillings: [{ tooth: '3', surfaces: ['O'] }] }, 'waiting');
+        const provWt = await view('provider.js', 'renderProvider', { id: wt.id });
+        const xfer = Array.from(provWt.querySelectorAll('details.collapse button')).find((b) => /Transfer to hygienist/.test(b.textContent));
+        if (xfer) xfer.click();
+        await settle();
+        const xOv = $all('.modal-overlay').pop();
+        const xText = xOv ? xOv.textContent : '';
+        const xGo = xOv && Array.from(xOv.querySelectorAll('button')).find((b) => /Send to the hygienist/.test(b.textContent));
+        if (xGo) xGo.click();
+        await settle(20);
+        const wtA = db.getPatient(wt.id);
+        log(!!xfer && /planned for this visit/.test(xText) && /Move Patient to Treatment Waiting instead/.test(xText)
+          && wtA.status === 'treatment_waiting' && wtA.triage.route === 'hygienist' && !!wtA.triage.treatment_waiting_at,
+          'v0.0.26 hygiene: sending a patient with a filling planned to the hygienist warns first; one already waiting for a chair is re-routed and stays in that queue');
+        provWt.remove(); closeOverlays();
+        navTo = null;
+        const dashH = (await import('../src/renderer/js/views/dashboard.js')).renderDashboard(ctxH);
+        document.body.append(dashH); await settle(16);
+        const bkCard = Array.from(dashH.querySelectorAll('.crm-card')).find((c) => /Booked, Bea/.test(c.textContent));
+        if (bkCard) bkCard.click();
+        log(!!bkCard && !!navTo && navTo[0] === 'hygienist' && navTo[1].id === booked.id,
+          'v0.0.26 hygiene: on the Dashboard, an administrator tapping a patient booked for a cleaning opens Cleanings, not Dental Triage');
+        dashH.remove();
+      }
+
+      /* 2. Walk-ins: the basics at check-in, the health questions at Vitals. */
+      {
+        const { renderKiosk: rk26 } = await import('../src/renderer/js/views/kiosk.js');
+        const k26 = rk26({ navigate: () => {} }); document.body.append(k26);
+        await settle(6);
+        Array.from(k26.querySelectorAll('.lang-card')).find((c) => /English/.test(c.textContent)).click();
+        await settle(6);
+        const f26 = (label) => fieldByLabel(k26.querySelector('.kiosk-body'), label);
+        const put26 = (label, v) => answer(f26(label), v);
+        const next26 = async () => { clickText(T26('common.next'), k26); await settle(4); };
+        const label26 = () => k26.querySelector('.kiosk-step-label').textContent;
+        const firstLabel = label26();
+        put26(T26('intake.firstName'), 'Walter'); put26(T26('intake.lastName'), 'Walkin'); put26(T26('intake.dob'), '1975-02-02');
+        put26(T26('intake.gender'), 'male'); put26(T26('intake.phone'), '5035550199');
+        const city26 = f26(T26('intake.city')).querySelector('select');
+        put26(T26('intake.city'), city26 ? city26.options[1].value : 'Sandy');
+        put26(T26('intake.state'), 'OR'); put26(T26('intake.emergencyName'), 'Wanda'); put26(T26('intake.emergencyPhone'), '5035550198');
+        await next26();
+        const visitLabel = label26();
+        const visitBody = k26.querySelector('.kiosk-body').textContent;
+        const noMedical = !k26.querySelector('.kiosk-body .tri-row') && !k26.querySelector('.kiosk-body .choice-row');
+        await next26(); // nothing chosen yet: refused
+        const refused = label26() === visitLabel;
+        k26.querySelectorAll('.kiosk-body .highlight-field button')[3].click(); // a cleaning
+        await next26();
+        const consentLabel = label26();
+        const agree = k26.querySelector('.big-check'); agree.checked = true; agree.dispatchEvent(new window.Event('change', { bubbles: true }));
+        const deemed = k26.querySelector('.deemed-field .chip-btn'); if (deemed) deemed.click();
+        put26(T26('intake.signerName'), 'Walter Walkin');
+        drawSig(k26);
+        await next26();
+        const review = k26.querySelector('.review') ? k26.querySelector('.review').textContent : '';
+        log(/of 4/.test(firstLabel) && /Your visit today/.test(visitLabel) && /What do you need today\?/.test(visitBody) && /nurse will ask/.test(visitBody)
+          && noMedical && refused && /Consent|consent/.test(consentLabel)
+          && /Health questions/.test(review) && /A nurse asks them at the next station/.test(review) && !/Allergies/.test(review) && /Dental cleaning/.test(review),
+          'v0.0.26 walk-ins: check-in asks only the basics, what they need today and the consent (4 steps) — no medical or dental questions, and the review says the nurse asks them');
+        $all('.kiosk-nav button', k26).pop().click();
+        await settle(8);
+        const wk = db.listPatients({}).find((p) => p.last_name === 'Walkin');
+        const wkP = wk ? db.getPatient(wk.id) : null;
+        log(!!k26.querySelector('.kiosk-thanks') && !!wkP && wkP.demographics.health_questions === 'vitals' && Object.keys(wkP.medical_history).length === 0
+          && wkP.dental_history.visit_type === 'cleaning' && wkP.dental_history.may_need_extraction === 'no' && !wkP.dental_history.prior_dentist
+          && wkP.triage.route === 'hygienist' && wk.health_pending === 'medical' && wkP.health_pending === 'medical',
+          'v0.0.26 walk-ins: the check-in is saved with the basics, marked for the health questions at Vitals, routed by what they need');
+        k26.remove();
+
+        // Vitals: the questions to ask now, and no sign-off until they are.
+        let early = '';
+        try { db.saveVitals(currentUser, wk.id, { bp_systolic: '124', bp_diastolic: '80', heart_rate: '70' }); db.routePatient(currentUser, wk.id, 'hygienist'); } catch (e) { early = e.message; }
+        log(/health questions/.test(early) && db.getPatient(wk.id).status === 'checked_in',
+          'v0.0.26 walk-ins: the data layer will not sign off a walk-in whose health questions have not been asked — vitals alone are not enough');
+        const emtQ = await view('emt.js', 'renderEmt');
+        const wkRow = Array.from(emtQ.querySelectorAll('tbody tr')).find((r) => /Walkin, Walter/.test(r.textContent));
+        log(!!wkRow && !!wkRow.querySelector('.health-qs-pill') && !!wkRow.querySelector('.wait-timer[data-since]') && /Arrived/.test(wkRow.textContent),
+          'v0.0.26 walk-ins: the Vitals queue marks them "Health Qs", with when they arrived and how long they have waited');
+        emtQ.remove();
+        const emtD = await view('emt.js', 'renderEmt', { id: wk.id });
+        const card = () => emtD.querySelector('.health-qs-card');
+        const signOff = () => Array.from(emtD.querySelectorAll('.next-step-bar button')).find((b) => /Sign off & send to/.test(b.textContent));
+        log(!!card() && /Medical history — not asked yet/.test(card().textContent) && /Dental history — not asked yet/.test(card().textContent)
+          && !!signOff() && signOff().disabled && /ask the health questions|health questions above/.test(emtD.querySelector('.next-step-bar').textContent),
+          'v0.0.26 walk-ins: Vitals shows "Health questions — ask the patient", both not asked yet, and sign-off waits for them');
+        // Ask now: the medical history, with the check-in form itself.
+        card().querySelector('.health-q-row[data-section="medical_history"] .health-q-ask').click();
+        await settle();
+        const medOv = document.querySelector('.modal-overlay.section-editor[data-section="medical_history"]');
+        if (medOv) {
+          medOv.querySelectorAll('.tri-row').forEach((r) => answer(r, r.dataset.key === 'pregnant' ? 'na' : 'no'));
+          const fm = (label) => fieldByLabel(medOv, label);
+          answer(fm(T26('intake.underTreatment')), 'no'); answer(fm(T26('intake.majorSurgery')), 'no');
+          answer(fm(T26('intake.tobacco')), 'no'); answer(fm(T26('intake.allergyQuestion')), 'nkda');
+          const med = medOv.querySelector('.chip-select[data-key="acetaminophen"]'); if (med) med.click();
+          Array.from(medOv.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Save').click();
+        }
+        await settle(20);
+        log(!!medOv && /Medical history — done/.test(card() ? card().textContent : '') && /Dental history — not asked yet/.test(card().textContent)
+          && !!signOff() && signOff().disabled && db.getPatient(wk.id).health_pending === 'dental',
+          'v0.0.26 walk-ins: "Ask now" opens the medical history form; saved, it is ticked done and the dental history is still to ask');
+        card().querySelector('.health-q-row[data-section="dental_history"] .health-q-ask').click();
+        await settle();
+        const denOv = document.querySelector('.modal-overlay.section-editor[data-section="dental_history"]');
+        if (denOv) {
+          setInput(denOv.querySelector('select'), 'never');
+          denOv.querySelectorAll('.choice-row').forEach((r) => answer(r, 'no'));
+          Array.from(denOv.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Save').click();
+        }
+        await settle(20);
+        log(!!denOv && /Asked and saved/.test(card() ? card().textContent : '') && !!signOff() && !signOff().disabled && db.getPatient(wk.id).health_pending === null,
+          'v0.0.26 walk-ins: with both asked, the card says so and sign-off is ready');
+        signOff().click();
+        await settle(20);
+        const wkDone = db.getPatient(wk.id);
+        log(wkDone.status === 'triaged' && wkDone.triage.route === 'hygienist' && !!wkDone.triage.history_reviewed_at && wkDone.medical_history.allergy_status === 'nkda',
+          'v0.0.26 walk-ins: signed off to the hygienist, with the history the nurse took (and its review stamped)');
+        emtD.remove(); closeOverlays();
+
+        // Pre-registered patients answer it themselves, and are not held.
+        const pre = db.createPatient(currentUser, { first_name: 'Paula', last_name: 'Prereg', dob: '1990-01-01', demographics: { preregistered: true }, medical_history: {}, dental_history: { visit_type: 'cleaning' }, consents: GEN });
+        db.saveVitals(currentUser, pre.id, { bp_systolic: '120', bp_diastolic: '80', heart_rate: '70' });
+        let preErr = ''; try { db.routePatient(currentUser, pre.id, 'hygienist'); } catch (e) { preErr = e.message; }
+        log(!preErr && db.getPatient(pre.id).health_pending === null,
+          'v0.0.26 walk-ins: a patient who pre-registered (and answered online) is never held for the questions at Vitals');
+        // A returning patient's new visit is a walk-in too: the nurse goes
+        // through the carried-over history and asks what is asked again.
+        const again = db.startVisitFromExisting(currentUser, wk.id);
+        log(again.demographics.health_questions === 'vitals' && again.health_pending === 'medical' && again.medical_history.allergy_status === 'nkda',
+          'v0.0.26 walk-ins: a returning patient\'s new visit carries the history over and is marked for the nurse to go through it at Vitals');
+        // The nurse may ask the dental questions first: that one is ticked done.
+        const dent1 = db.createPatient(null, { first_name: 'Dee', last_name: 'Dentalfirst', dob: '1981-01-01', demographics: { health_questions: 'vitals' }, medical_history: {}, dental_history: { visit_type: 'filling', may_need_extraction: 'no' }, consents: GEN });
+        db.updatePatientSection(currentUser, dent1.id, 'dental_history', { prior_dentist: 'never', ...Object.fromEntries(Object.keys(require('../src/main/medicalLabels.js').DENTAL_Q_LABELS).map((k) => [k, 'no'])) });
+        const emtDF = await view('emt.js', 'renderEmt', { id: dent1.id });
+        const cardDF = emtDF.querySelector('.health-qs-card');
+        log(!!cardDF && /Dental history — done/.test(cardDF.textContent) && /Medical history — not asked yet/.test(cardDF.textContent) && db.getPatient(dent1.id).health_pending === 'medical',
+          'v0.0.26 walk-ins: a dental history asked before the medical one is shown done, the medical still to ask');
+        emtDF.remove();
+
+        // An event can have walk-ins answer at check-in instead (self-service).
+        const evSelf = db.createEvent(currentUser, { name: 'Self Service', walkin_health: 'checkin' });
+        db.setActiveEvent(currentUser, evSelf.id);
+        const k2 = rk26({ navigate: () => {} }); document.body.append(k2);
+        await settle(6);
+        Array.from(k2.querySelectorAll('.lang-card')).find((c) => /English/.test(c.textContent)).click();
+        await settle(6);
+        const selfFirst = k2.querySelector('.kiosk-step-label').textContent;
+        k2.remove();
+        const againSelf = db.startVisitFromExisting(currentUser, wk.id);
+        log(/of 5/.test(selfFirst) && !againSelf.demographics.health_questions && againSelf.health_pending === null && db.getActiveEvent().walkin_health === 'checkin',
+          'v0.0.26 walk-ins: an event set to "the patient, at check-in" keeps the whole questionnaire at check-in, and holds nobody at Vitals');
+        // The setting travels with the event, and is in the backup.
+        const evSelfUid = (db.exportClinicBundle(evSelf.id).event || {}).uid;
+        const evRow26 = db.collectSyncRows(5000).rows.find((r) => r.entity === 'event' && r.uid === evSelfUid);
+        log(!!evRow26 && evRow26.data.walkin_health === 'checkin' && db.exportClinicBundle(evSelf.id).event.walkin_health === 'checkin',
+          'v0.0.26 walk-ins: who asks the health questions syncs with the event to every laptop, and is kept in the clinic backup');
+        db.updateEvent(currentUser, evSelf.id, { walkin_health: 'vitals' });
+        log(db.getActiveEvent().walkin_health === null, 'v0.0.26 walk-ins: set back to the nurse at Vitals, the event stores the default');
+        db.setActiveEvent(currentUser, ev26.id);
+        // The administrator's event form offers it, the nurse by default.
+        const { renderAdmin: ra26 } = await import('../src/renderer/js/views/admin.js');
+        const adm26 = ra26(ctxB, { section: 'events' }); document.body.append(adm26);
+        await settle(12);
+        Array.from(adm26.querySelectorAll('button')).find((b) => /New event/.test(b.textContent)).click();
+        await settle(4);
+        const ov26 = $all('.modal-overlay').pop();
+        const sel26 = ov26 && ov26.querySelector('select.walkin-health');
+        log(!!sel26 && sel26.value === 'vitals' && /The nurse at Vitals/.test(sel26.textContent) && /The patient, at check-in/.test(sel26.textContent)
+          && /Health questions for walk-ins are asked by/.test(ov26.textContent),
+          'v0.0.26 walk-ins: the event form asks who asks walk-ins the health questions — the nurse at Vitals unless changed');
+        closeOverlays(); adm26.remove();
+      }
+
+      /* 3. A calm live refresh: never wipes a search, never jumps at random. */
+      {
+        const LR = await import('../src/renderer/js/liveRefresh.js');
+        // A screen of its own, so nothing another check left open counts.
+        const d26 = document.implementation.createHTMLDocument('screen');
+        const host = d26.createElement('div'); host.className = 'main-scroll'; d26.body.append(host);
+        const inp = d26.createElement('input'); inp.className = 'input scan-input'; host.append(inp);
+        LR.noteInteraction(Date.now());
+        const idleEmpty = LR.screenBusy(d26);
+        inp.value = 'garc';
+        const typedLeft = LR.screenBusy(d26);
+        const keptOwn = LR.screenBusy(d26, Date.now(), { ignore: [inp] });
+        LR.noteInteraction(Date.now() - 4 * 60000);
+        const walkedAway = LR.screenBusy(d26);
+        LR.noteInteraction(Date.now());
+        inp.value = '';
+        const picks = d26.createElement('div'); picks.className = 'scan-picks'; picks.append(d26.createElement('button')); host.append(picks);
+        const choosing = LR.screenBusy(d26);
+        picks.remove();
+        const ov = d26.createElement('div'); ov.className = 'modal-overlay'; d26.body.append(ov);
+        LR.noteInteraction(Date.now() - 10 * 60000);
+        const dialog = LR.screenBusy(d26);
+        const t0 = 1_000_000_000;
+        log(idleEmpty === '' && typedLeft === 'search' && keptOwn === '' && walkedAway === '' && choosing === 'choosing' && dialog === 'dialog'
+          && LR.liveWait(t0, t0 - 5000, t0 - 60000) === 25000 && LR.liveWait(t0, t0 - 60000, t0 - 2000) === 8000 && LR.liveWait(t0, t0 - 60000, t0 - 60000) === 0
+          && LR.LIVE_MIN_GAP_MS >= 30000,
+          'v0.0.26 refresh: a repaint waits for a search typed and left, names offered to pick from, or a dialog — at most once every 30 seconds, and not within 10 seconds of a tap');
+        // A sync arriving straight after a screen opens does not repaint it.
+        const appSrc26 = fs.readFileSync(new URL('../src/renderer/js/app.js', import.meta.url), 'utf8');
+        const dashSrc26 = fs.readFileSync(new URL('../src/renderer/js/views/dashboard.js', import.meta.url), 'utf8');
+        log(/live\.pending = true;\s*if \(!live\.timer\) scheduleLive\(0\)/.test(appSrc26) && /liveWait\(Date\.now\(\), live\.lastRepaint\)/.test(appSrc26)
+          && /if \(!idleForRefresh\(document\)\) return;\s*load\(\)\.catch\(\(\) => \{\}\);\s*\}, 60000\)/.test(dashSrc26) && !/\}, 15000\)/.test(dashSrc26),
+          'v0.0.26 refresh: a sync marks the screen to repaint and one calm repaint follows; the Dashboard\'s own reload is once a minute, only when nobody is using it');
+        // Arrivals keeps the scan box (and what is typed in it) across a repaint.
+        LR.noteInteraction(Date.now() - 60000);
+        const arr26 = (await import('../src/renderer/js/views/arrivals.js')).renderArrivals(ctxB);
+        document.body.append(arr26); await settle(12);
+        const scanIn = arr26.querySelector('.scan-input');
+        scanIn.value = 'Walk';
+        Array.from(arr26.querySelectorAll('button')).find((b) => /Refresh/.test(b.textContent)).click();
+        await settle(12);
+        log(arr26.querySelector('.scan-input') === scanIn && scanIn.value === 'Walk',
+          'v0.0.26 refresh: at Arrivals, a name half-typed into the scan box survives the list\'s refresh');
+        arr26.remove();
+        // The exit survey is a window a repaint must not go on behind; a
+        // dropdown changed by hand is held like typed text.
+        const d27 = document.implementation.createHTMLDocument('screen2');
+        const host27 = d27.createElement('div'); host27.className = 'main-scroll'; d27.body.append(host27);
+        const sel27 = d27.createElement('select'); sel27.append(d27.createElement('option')); host27.append(sel27);
+        LR.noteInteraction(Date.now());
+        const untouched = LR.screenBusy(d27);
+        sel27.dataset.liveTouched = '1';
+        const touched = LR.screenBusy(d27);
+        sel27.dataset.liveKept = '1';
+        const keptSel = LR.screenBusy(d27);
+        const sv = d27.createElement('div'); sv.className = 'survey-overlay'; d27.body.append(sv);
+        const survey = LR.screenBusy(d27);
+        log(untouched === '' && touched === 'choice' && keptSel === '' && survey === 'dialog',
+          'v0.0.26 refresh: a dropdown changed by hand holds a repaint like typed text, and the exit survey counts as an open window');
+        // Arrivals: the desk's Station choice on a row survives a refresh.
+        const arrive = db.createPatient(currentUser, { first_name: 'Sta', last_name: 'Tionpick', dob: '1977-07-07', demographics: {}, medical_history: {}, dental_history: { visit_type: 'filling' }, consents: GEN });
+        const arr27 = (await import('../src/renderer/js/views/arrivals.js')).renderArrivals(ctxB);
+        document.body.append(arr27); await settle(12);
+        const walkTab = Array.from(arr27.querySelectorAll('.arrival-tab')).find((b) => /Checked in here/.test(b.textContent));
+        if (walkTab) walkTab.click();
+        await settle(4);
+        const rowOf = () => Array.from(arr27.querySelectorAll('.arrival-row')).find((r) => /Tionpick/.test(r.textContent));
+        const selOf = () => rowOf() && rowOf().querySelector('select');
+        if (selOf()) { setInput(selOf(), 'hygienist'); selOf().dispatchEvent(new window.Event('change', { bubbles: true })); }
+        Array.from(arr27.querySelectorAll('button')).find((b) => /Refresh/.test(b.textContent)).click();
+        await settle(12);
+        log(!!selOf() && selOf().value === 'hygienist' && db.getPatient(arrive.id).triage.route === 'dentist',
+          'v0.0.26 refresh: at Arrivals, a Station the desk picked on a row is kept through a refresh, until "They\'re here"');
+        arr27.remove();
+      }
+
+      /* 4. When each patient arrived, how long they have waited — longest first. */
+      {
+        const WT = await import('../src/renderer/js/waitTimes.js');
+        const mkW = (first, last) => db.createPatient(currentUser, { first_name: first, last_name: last, dob: '1970-01-01', demographics: {}, medical_history: {}, dental_history: { visit_type: 'filling' }, consents: GEN });
+        const late = mkW('Ann', 'Aardvark'); const early = mkW('Zed', 'Zebra'); const mid = mkW('Mo', 'Middle');
+        const rawW = rawDb();
+        const at = (p, iso) => rawW.prepare('UPDATE patients SET created_at = ? WHERE id = ?').run(iso, p.id);
+        const nowMs = Date.now();
+        at(late, new Date(nowMs - 5 * 60000).toISOString()); at(early, new Date(nowMs - 70 * 60000).toISOString()); at(mid, new Date(nowMs - 35 * 60000).toISOString());
+        rawW.close();
+        const emtW = await view('emt.js', 'renderEmt');
+        const order = Array.from(emtW.querySelectorAll('tbody tr strong')).map((s) => s.textContent.split(',')[0]).filter((n) => /Aardvark|Zebra|Middle/.test(n));
+        const zebraRow = Array.from(emtW.querySelectorAll('tbody tr')).find((r) => /Zebra, Zed/.test(r.textContent));
+        const zt = zebraRow && zebraRow.querySelector('.wait-timer');
+        const mt = Array.from(emtW.querySelectorAll('tbody tr')).find((r) => /Middle, Mo/.test(r.textContent)).querySelector('.wait-timer');
+        log(JSON.stringify(order) === JSON.stringify(['Zebra', 'Middle', 'Aardvark']) && /Arrived/.test(zebraRow.textContent)
+          && /^1h 1\dm$/.test(zt.textContent) && zt.classList.contains('wait-timer--long') && mt.classList.contains('wait-timer--warn')
+          && /longest wait at the top/.test(emtW.textContent),
+          'v0.0.26 wait times: the Vitals queue runs longest wait first, with when each patient arrived and a wait that turns amber at 30 minutes and red at an hour');
+        // The timer keeps counting between repaints.
+        WT.repaintTimers(emtW, nowMs + 10 * 60000);
+        log(/^1h 2\dm$/.test(zt.textContent), 'v0.0.26 wait times: the wait counts on by itself, between repaints (' + zt.textContent + ')');
+        emtW.remove();
+        // The board: each column longest wait first, with the arrival time.
+        const dashW = await view('dashboard.js', 'renderDashboard');
+        const colW = Array.from(dashW.querySelectorAll('.crm-col')).find((c) => c.querySelector('.crm-col-label').textContent === 'Checked in');
+        const namesW = colW ? Array.from(colW.querySelectorAll('.crm-card-name')).map((n) => n.textContent.split(',')[0]).filter((n) => /Aardvark|Zebra|Middle/.test(n)) : [];
+        const zCard = colW && Array.from(colW.querySelectorAll('.crm-card')).find((c) => /Zebra/.test(c.textContent));
+        log(JSON.stringify(namesW) === JSON.stringify(['Zebra', 'Middle', 'Aardvark']) && !!zCard && !!zCard.querySelector('.crm-chip--arrived .wait-timer[data-since]')
+          && /total$/.test(zCard.querySelector('.crm-chip--arrived').textContent) && /here$/.test(zCard.querySelector('.crm-chip--stage').textContent)
+          && /Longest wait at the top of each column/.test(dashW.textContent),
+          'v0.0.26 wait times: the Dashboard lists each column longest wait first — a new check-in goes to the bottom — with the arrival time and running timers');
+        dashW.remove();
+        // Being seen is not waiting: at Dental Triage the patient being
+        // examined follows everyone still waiting, unnumbered, with no wait running.
+        const exA = mkB('Exa', 'Mined', 'dentist'); const waitB = mkB('Wai', 'Tingone', 'dentist');
+        const rawX = rawDb();
+        rawX.prepare('UPDATE triage SET routed_at = ? WHERE patient_id = ?').run(new Date(nowMs - 60 * 60000).toISOString(), exA.id);
+        rawX.prepare('UPDATE triage SET routed_at = ? WHERE patient_id = ?').run(new Date(nowMs - 20 * 60000).toISOString(), waitB.id);
+        rawX.close();
+        db.saveTreatment(currentUser, exA.id, { fillings: [] }, false);
+        // And one taken into a chair from Treatment Waiting.
+        const chairC = mkB('Cha', 'Irtaken', 'dentist');
+        db.saveTreatment(currentUser, chairC.id, { fillings: [{ tooth: '4', surfaces: ['O'] }] }, 'waiting');
+        db.saveTreatment(currentUser, chairC.id, { ...db.getPatient(chairC.id).treatment }, false);
+        const provX = await view('provider.js', 'renderProvider');
+        const triX = cardTitled(provX, 'Dental Triage');
+        const rowsX = triX ? Array.from(triX.querySelectorAll('tbody tr')) : [];
+        const iEx = rowsX.findIndex((r) => /Mined, Exa/.test(r.textContent)), iWait = rowsX.findIndex((r) => /Tingone, Wai/.test(r.textContent));
+        const exRow = rowsX[iEx], waitRow = rowsX[iWait];
+        const inTxCard = cardTitled(provX, 'In treatment');
+        log(db.getPatient(exA.id).status === 'in_treatment' && iWait >= 0 && iEx > iWait
+          && exRow.querySelector('.queue-pos').textContent === '' && !exRow.querySelector('.wait-timer') && /Being examined/.test(exRow.querySelector('.wait-col').textContent)
+          && /^\d+$/.test(waitRow.querySelector('.queue-pos').textContent) && !!waitRow.querySelector('.wait-timer[data-since]')
+          && db.getPatient(chairC.id).status === 'in_treatment' && !!inTxCard && /Irtaken, Cha/.test(inTxCard.textContent) && /since Dental Triage moved them/.test(inTxCard.textContent)
+          && /since triage$/.test(Array.from(inTxCard.querySelectorAll('tbody tr')).find((r) => /Irtaken/.test(r.textContent)).querySelector('.wait-timer').textContent)
+          && !/Longest in a chair/.test(provX.textContent),
+          'v0.0.26 wait times: at Dental Triage those still waiting are numbered first; a patient being examined follows, with no number and no wait running — and In treatment says its time is since triage');
+        provX.remove();
+        // A returning patient whose earlier visit was booked online is a walk-in today.
+        const preOld = db.createPatient(null, { first_name: 'Ona', last_name: 'Linelast', dob: '1966-06-06', demographics: { preregistered: true, prereg_at: '2026-01-01T00:00:00Z', prereg_slot: '2026-01-02T09:00' }, medical_history: {}, dental_history: {}, consents: GEN });
+        const preNew = db.startVisitFromExisting(currentUser, preOld.id);
+        const preRow = db.listPatients({}).find((x) => x.id === preNew.id);
+        log(!preNew.demographics.preregistered && !preNew.demographics.prereg_slot && !preRow.preregistered && WT.arrivedAt(preRow) === preRow.created_at,
+          'v0.0.26 wait times: a returning patient\'s new visit started at the desk is not a pre-registration — their clock starts when it is made');
+        // The board's last column: still waiting for check-out first, oldest at the top; then those who have left.
+        const coA = mkB('Cob', 'Outfirst', 'dentist'); const coB = mkB('Cid', 'Outsecond', 'dentist'); const coL = mkB('Lee', 'Leftalready', 'dentist');
+        [coA, coB, coL].forEach((x) => db.saveTreatment(currentUser, x.id, { fillings: [], provider_name: 'Dr W' }, 'complete'));
+        db.dismissPatient(currentUser, coL.id);
+        const rawC = rawDb();
+        rawC.prepare('UPDATE treatments SET completed_at = ? WHERE patient_id = ?').run(new Date(nowMs - 40 * 60000).toISOString(), coB.id);
+        rawC.prepare('UPDATE treatments SET completed_at = ? WHERE patient_id = ?').run(new Date(nowMs - 10 * 60000).toISOString(), coA.id);
+        rawC.close();
+        const dashC = await view('dashboard.js', 'renderDashboard');
+        const doneCol = Array.from(dashC.querySelectorAll('.crm-col')).find((c) => c.querySelector('.crm-col-label').textContent === 'Checked out');
+        const doneNames = doneCol ? Array.from(doneCol.querySelectorAll('.crm-card-name')).map((n) => n.textContent.split(',')[0]).filter((n) => /^Out|Leftalready/.test(n)) : [];
+        log(JSON.stringify(doneNames) === JSON.stringify(['Outsecond', 'Outfirst', 'Leftalready']),
+          'v0.0.26 wait times: the board\'s last column lists those still waiting for check-out first, longest wait at the top, then those who have left (' + doneNames.join(', ') + ')');
+        dashC.remove();
+        // A pre-registered patient's clock starts when they arrive, not when they filled the form in.
+        log(WT.arrivedAt({ preregistered: true, created_at: '2026-12-01T09:00:00Z' }) === null
+          && WT.arrivedAt({ preregistered: true, created_at: '2026-12-01T09:00:00Z', arrived_at: '2026-12-05T09:30:00Z' }) === '2026-12-05T09:30:00Z'
+          && WT.arrivedAt({ created_at: '2026-12-05T08:00:00Z' }) === '2026-12-05T08:00:00Z'
+          && WT.queueSince({ status: 'triaged', routed_at: 'R', vitals_at: 'V', created_at: 'C' }) === 'R'
+          && WT.queueSince({ status: 'treatment_waiting', treatment_waiting_at: 'W', routed_at: 'R' }) === 'W'
+          && WT.queueSince({ status: 'completed', completed_at: 'D', routed_at: 'R' }) === 'D',
+          'v0.0.26 wait times: a walk-in arrives at check-in, a pre-registered patient when the desk confirms them; each line is timed from when they joined it');
+      }
+      db.setActiveEvent(currentUser, ev26.id);
     }
 
     /* ---- v0.0.25: on a laptop's first start of this build (fresh databases: a child process) ---- */
@@ -13104,7 +13557,8 @@ process.stdin.on('end',()=>{try{hub.shutdown();}catch(_){}process.exit(0);});
       const tp = mk20('Tom', 'Triagestage', { dental_history: { visit_type: 'filling' } }); vitals20(tp); db.routePatient(signInAdmin(), tp.id, 'dentist');
       let pv = await view20('provider.js', 'renderProvider', { id: tp.id });
       const barTxt = (v) => $all('.chart-actions-bar button', v).map((b) => b.textContent.trim());
-      log(JSON.stringify(barTxt(pv)) === JSON.stringify(['Save progress', 'Move Patient to Treatment Waiting'])
+      // v0.0.26: with "Send to the hygienist" beside it, for a cleaning-only patient.
+      log(JSON.stringify(barTxt(pv)) === JSON.stringify(['Save progress', 'Send to the hygienist', 'Move Patient to Treatment Waiting'])
         && !!$all('details.collapse', pv).find((d) => /More options/.test(d.querySelector('summary').textContent) && btn20(d, /^Mark visit complete — no treatment chair needed$/)),
         'v0.0.20 chart: at Dental Triage the bar leads with "Move Patient to Treatment Waiting"; completing the visit there is under More options, said for what it is');
       // Fillings: an empty row is filled before another; the finished one is named.

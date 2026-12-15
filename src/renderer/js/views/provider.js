@@ -7,7 +7,7 @@ import { Odontogram } from '../components/odontogram.js';
 import { patientInfoPanel, incompleteBanner, historyReviewText } from '../components/patientHistory.js';
 import { lockBanner } from '../components/recordLock.js';
 import { clinicalFlags, medicalDisplay } from '../medicalHistory.js';
-import { sortedByName } from '../patientSort.js';
+import { sortedByWait, waitCell, waitOrderNote } from '../waitTimes.js';
 import { store } from '../store.js';
 import { statusPill } from './dashboard.js';
 import { bloodThinnerStatus, bloodThinnerText, bpStatus } from '../medFlags.js';
@@ -69,21 +69,25 @@ export function renderProvider(ctx, params = {}) {
     // data) which default to Dental Triage. Patients routed only to the
     // hygienist wait in a collapsed list below — they may come back later.
     const atDental = (p) => p.route === 'dentist' || p.route === 'both' || p.route == null;
-    // Three stages at this station, each its own A–Z list so nobody is lost in
-    // a long mixed one:
+    // Three stages at this station, each its own list so nobody is lost in a
+    // long mixed one — v0.0.26: longest wait first, the top going next (they
+    // were A–Z, and nobody could tell who had waited longest):
     //  - Dental Triage: signed off by Vitals and waiting to be examined, or
     //    being examined now (a progress save that was never parked);
     //  - Treatment waiting: examined and parked for a treatment chair;
     //  - In treatment: a treating dentist has taken them from that queue.
     // "Being examined" and "In treatment" are both status in_treatment; the
     // Treatment Waiting stamp is what tells the chair apart from triage.
-    const triageQueue = sortedByName(ready.filter((p) => atDental(p)
-      && (p.status === 'triaged' || (p.status === 'in_treatment' && !p.treatment_waiting_at))));
+    // Waiting to be examined first, longest wait at the top and numbered —
+    // the next to call; then those being examined now, who are not waiting.
+    const triageWaiting = sortedByWait(ready.filter((p) => atDental(p) && p.status === 'triaged'));
+    const triageQueue = [...triageWaiting,
+      ...sortedByWait(ready.filter((p) => atDental(p) && p.status === 'in_treatment' && !p.treatment_waiting_at))];
     // In the order they were moved there — the next patient for a chair is
     // the one at the top — not A–Z.
     const waitingQueue = byWaitingOrder(ready.filter((p) => atDental(p) && p.status === 'treatment_waiting'));
-    const treatingQueue = sortedByName(ready.filter((p) => atDental(p) && p.status === 'in_treatment' && p.treatment_waiting_at));
-    const atHygienist = sortedByName(ready.filter((p) => p.route === 'hygienist'));
+    const treatingQueue = sortedByWait(ready.filter((p) => atDental(p) && p.status === 'in_treatment' && p.treatment_waiting_at));
+    const atHygienist = sortedByWait(ready.filter((p) => p.route === 'hygienist'));
     // The pill says where the patient is at this station. In the Dental Triage
     // list, in_treatment means being examined there; "In treatment" is what
     // the chair list says, and the same words in both lists read as the
@@ -99,7 +103,7 @@ export function renderProvider(ctx, params = {}) {
         : el('span', { class: 'subtle small' }, ['Not planned'])]);
     };
     const row = (p, list, opts = {}) => el('tr', {}, [
-      opts.order ? el('td', { class: 'num queue-pos' }, [String(list.indexOf(p) + 1)]) : null,
+      opts.order ? el('td', { class: 'num queue-pos' }, [opts.rank ? opts.rank(p) : String(list.indexOf(p) + 1)]) : null,
       el('td', {}, [el('strong', {}, [`${p.last_name}, ${p.first_name}`]),
         p.on_thinner ? el('span', { class: 'pill pill--danger', style: 'margin-left:8px' }, ['Blood thinner']) : null,
         (p.flags && p.flags.length) ? flagDot(p.flags.length) : null]),
@@ -107,15 +111,14 @@ export function renderProvider(ctx, params = {}) {
       el('td', {}, [p.complaint || '—']),
       el('td', {}, [p.assigned_to || '—']),
       opts.needs ? needsCell(p) : null,
-      el('td', {}, [stagePill(p, list),
-        // How long they have been waiting for a chair — the number the floor
-        // lead balances fifteen chairs against.
-        p.status === 'treatment_waiting' && p.treatment_waiting_at
-          ? el('span', { class: 'subtle small', style: 'margin-left:6px' }, [waitedFor(p.treatment_waiting_at)]) : null]),
+      // When they arrived, and how long they have waited in this line — for a
+      // chair, the number the floor lead balances fifteen chairs against.
+      el('td', { class: 'wait-col' }, [opts.wait ? opts.wait(p) : waitCell(p)]),
+      el('td', {}, [stagePill(p, list)]),
       el('td', {}, [chevronBtn('Open', () => detail(p.id))]),
     ]);
     const table = (list, emptyMsg, opts = {}) => {
-      const heads = [opts.order ? '#' : null, 'Patient', 'Age', 'Complaint', 'Chair', opts.needs ? 'Treatment' : null, 'Status', ''].filter((h) => h !== null);
+      const heads = [opts.order ? '#' : null, 'Patient', 'Age', 'Complaint', 'Chair', opts.needs ? 'Treatment' : null, 'Waiting', 'Status', ''].filter((h) => h !== null);
       const shown = opts.shown || list;
       return el('div', { class: 'data-table-wrap' }, [
         el('table', { class: 'data-table' }, [
@@ -126,6 +129,7 @@ export function renderProvider(ctx, params = {}) {
     };
     const listCard = (ic, title, list, emptyMsg, opts = {}) => el('div', { class: 'card' }, [
       el('div', { class: 'card-title' }, [icon(ic, { size: 15 }), `${title} (${list.length})`]),
+      list.length > (opts.noteMin != null ? opts.noteMin : 1) && opts.note !== false ? waitOrderNote(opts.note) : null,
       table(list, emptyMsg, opts),
     ]);
     // Treatment waiting: numbered in arrival order, with what each patient
@@ -155,9 +159,21 @@ export function renderProvider(ctx, params = {}) {
         ghostBtn('refresh', 'Refresh', queue),
       ]),
       el('div', { style: 'margin-bottom:var(--space-4)' }, [scanBox({ onFound: (pt) => detail(pt.id) })]),
-      listCard('clipboard', 'Dental Triage', triageQueue, 'No patients in the Dental Triage queue yet — the EMT station sends patients here after vitals.'),
+      listCard('clipboard', 'Dental Triage', triageQueue, 'No patients in the Dental Triage queue yet — the EMT station sends patients here after vitals.', {
+        order: true,
+        note: triageWaiting.length > 1 ? undefined : false,
+        rank: (p) => (p.status === 'triaged' ? String(triageWaiting.indexOf(p) + 1) : ''),
+        wait: (p) => (p.status === 'triaged' ? waitCell(p) : waitCell(p, { timer: false, seen: 'Being examined' })),
+      }),
       waitingCard,
-      listCard('tooth', 'In treatment', treatingQueue, 'Nobody is in a treatment chair yet.', { needs: true }),
+      // Nothing records when a patient sits down in a chair: the clock runs
+      // from when Dental Triage parked them, and says so (as the board does).
+      listCard('tooth', 'In treatment', treatingQueue, 'Nobody is in a treatment chair yet.', {
+        needs: true,
+        noteMin: 0,
+        note: 'Earliest moved from Dental Triage first. The time is since Dental Triage moved them to Treatment waiting.',
+        wait: (p) => waitCell(p, { suffix: ' since triage', tone: false }),
+      }),
       atHygienist.length ? el('details', { class: 'collapse' }, [
         el('summary', {}, [`At the hygienist (${atHygienist.length})`]),
         el('div', { class: 'collapse-body' }, [table(atHygienist, '')]),
@@ -1036,10 +1052,12 @@ export function renderProvider(ctx, params = {}) {
       } else {
         kids = [
           btn('btn--ghost', 'save', 'Save progress', () => save(false)),
+          // A cleaning is the hygienist's: in reach here, not under More options.
+          atTriage ? btn('btn--ghost chart-to-hygienist', 'sparkle', 'Send to the hygienist', transferToHygienist) : null,
           atTriage
             ? btn('btn--primary', 'calendar', 'Move Patient to Treatment Waiting', () => save('waiting'))
             : btn('btn--primary', 'checkCircle', 'Mark visit complete', () => save('complete')),
-        ];
+        ].filter(Boolean);
       }
       return el('div', { class: 'chart-actions-bar' }, kids);
     }
@@ -1312,8 +1330,15 @@ export function renderProvider(ctx, params = {}) {
       // v0.0.24: the Treatment waiting list says what each patient needs at a
       // chair (Filling / Extraction), so the dentist decides here — there is
       // no "undecided". Work marked for a future visit is not this visit's.
+      // v0.0.26: nothing for a chair is not a dead end. A cleaning goes to
+      // the hygienist; a visit that needs nothing more is finished here; or
+      // the dentist goes back and adds the treatment. (Refusing with a toast
+      // left hygiene patients stuck at Dental Triage.)
       if (mode === 'waiting' && !plannedForThisVisit(payload)) {
-        toast('Add the treatment for this visit before moving the patient: use Add filling or Add extraction (or Other / restorative work). Rows marked "Future visit" do not count. Only a cleaning? Use Transfer to hygienist.', 'error');
+        const future = [...(payload.fillings || []), ...(payload.extractions || [])].some(isFutureRow);
+        const next = await nothingForAChair(cleaningPlanned(payload), future);
+        if (next === 'hygienist') return save('hygienist');
+        if (next === 'complete') return save('complete');
         const firstTooth = (fillingRows.firstElementChild && fillingRows.firstElementChild._tooth) || (extractRows.firstElementChild && extractRows.firstElementChild._tooth);
         if (firstTooth && firstTooth.focus) firstTooth.focus();
         return;
@@ -1347,6 +1372,25 @@ export function renderProvider(ctx, params = {}) {
         const ok = await modal({ title: 'Lock this record?', body: 'Locking finalizes this record so it can no longer be edited. This is optional — the patient moves to check-out without it. Continue?', confirmText: 'Sign off & lock', cancelText: 'Cancel' });
         if (!ok) return;
       }
+      if (mode === 'hygienist') {
+        // Sent on for a cleaning from Dental Triage: what the dentist charted
+        // here (the note, the cleaning ticked) is saved first — the transfer
+        // used to route the patient and leave it all behind — then the
+        // patient goes to the hygienist's queue, where the cleaning is
+        // completed. A patient waiting for (or at) a treatment chair, or whose
+        // visit is finished, is only re-routed, as before: a save here would
+        // take them out of the queue for a chair, or back into the clinic.
+        try {
+          if (atTriage) {
+            await api.saveTriage(id, collectTriage());
+            await api.saveTreatment(id, payload, false);
+          }
+          await api.routePatient(id, 'hygienist');
+          toast('Sent to the hygienist — the cleaning is completed at the hygiene station', 'success');
+          ctx.navigate('provider');
+        } catch (e) { toast(e.message, 'error'); }
+        return;
+      }
       try {
         // Order matters: the treatment save is what sets the patient's status
         // (in treatment, waiting for a chair, completed), so it runs last.
@@ -1364,13 +1408,45 @@ export function renderProvider(ctx, params = {}) {
     // B3: a patient sent to the dentist who only needs a cleaning can be handed
     // to the hygienist queue without leaving this screen.
     async function transferToHygienist() {
-      const ok = await modal({ title: 'Transfer to hygienist?', body: 'This moves the patient to the hygienist queue for cleaning. Continue?', confirmText: 'Transfer', cancelText: 'Cancel' });
+      // Treatment planned for this visit goes with a chair, not the hygienist:
+      // sent there alone, the patient leaves the Dental Triage lists and the
+      // cleaning can finish the visit without it — so that is said first.
+      let planned = false;
+      try { planned = plannedForThisVisit(collectTreatment()); } catch (_) { planned = false; }
+      const ok = await modal({
+        title: 'Send to the hygienist?',
+        body: planned
+          ? 'This chart has a filling, an extraction or other treatment planned for this visit. Sent to the hygienist, the patient leaves the Dental Triage lists, and the hygienist can finish the visit without that treatment. To keep them in the queue for a treatment chair, use Move Patient to Treatment Waiting instead.'
+          : 'This saves the chart and moves the patient to the hygienist’s queue for a cleaning. Continue?',
+        confirmText: planned ? 'Send to the hygienist anyway' : 'Send to the hygienist', cancelText: 'Cancel', danger: planned,
+      });
       if (!ok) return;
-      try {
-        await api.routePatient(id, 'hygienist');
-        toast('Sent to the hygienist queue', 'success');
-        ctx.navigate('provider');
-      } catch (e) { toast(e.message, 'error'); }
+      return save('hygienist');
+    }
+    // Move Patient to Treatment Waiting with nothing for a treatment chair:
+    // what next? 'hygienist', 'complete' or null (back to the chart).
+    function nothingForAChair(cleaning, future = false) {
+      return new Promise((resolve) => {
+        const overlay = el('div', { class: 'modal-overlay chair-choice' });
+        const done = (v) => { overlay.remove(); resolve(v); };
+        const choice = (cls, ic, label, v) => el('button', { class: `btn ${cls} btn--block`, type: 'button', 'data-choice': v || 'back', onClick: () => done(v) }, [icon(ic, { size: 16 }), label]);
+        overlay.append(el('div', { class: 'modal-card' }, [
+          el('h3', { class: 'modal-title' }, [cleaning ? 'A cleaning only — send to the hygienist?' : 'Nothing planned for a treatment chair']),
+          el('div', { class: 'modal-body' }, [
+            el('p', { style: 'margin:0 0 var(--space-3)' }, [cleaning
+              ? 'This chart has a cleaning and no filling or extraction for this visit, so the patient does not wait for a treatment chair. Send them to the hygienist for the cleaning — or finish the visit here.'
+              : 'Treatment Waiting is for a filling, an extraction or other work at a treatment chair. For a cleaning, send the patient to the hygienist. If nothing more is needed today, finish the visit here. Or go back and add the treatment.']),
+            future ? el('p', { class: 'subtle small', style: 'margin:0 0 var(--space-3)' }, ['Work marked Future visit is for a later visit, not this one — tap This visit on a row to do it today.']) : null,
+            el('div', { class: 'action-stack' }, [
+              choice(cleaning ? 'btn--primary' : 'btn--soft', 'sparkle', 'Send to the hygienist for a cleaning', 'hygienist'),
+              choice('btn--ghost', 'checkCircle', 'Finish the visit here — no treatment needed', 'complete'),
+              choice(cleaning ? 'btn--ghost' : 'btn--primary', 'back', 'Go back to the chart', null),
+            ]),
+          ]),
+        ]));
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) done(null); });
+        document.body.append(overlay);
+      });
     }
 
     /* ---------- render ---------- */
@@ -1461,6 +1537,14 @@ export function renderProvider(ctx, params = {}) {
       // Signed off and locked (who, when; Unlock for an administrator), or
       // unlocked by an administrator to be amended (who, when, why).
       lockBanner(p, { onChanged: () => detail(id), lockedText: 'This record is signed off and locked. View or export below.' }),
+      // v0.0.26: sent to the hygienist for a cleaning, and opened here (from
+      // the board, or "At the hygienist"): the cleaning is finished at the
+      // hygiene station, which this says — with the way there.
+      !locked && tr.route === 'hygienist' && ['triaged', 'in_treatment'].includes(p.status)
+        ? el('div', { class: 'banner banner--info at-hygienist-banner' }, [icon('sparkle', { size: 16 }),
+          el('span', {}, ['This patient is booked for a cleaning with the hygienist. The cleaning is charted and finished on the Cleanings screen.']),
+          store.can('admin', 'hygienist') ? el('button', { class: 'btn btn--sm btn--soft', type: 'button', onClick: () => ctx.navigate('hygienist', { id }) }, ['Open in Cleanings']) : null])
+        : null,
       // Parked for a treatment chair. Said plainly, because the next save here
       // is what takes the patient out of that queue and into treatment.
       !locked && p.status === 'treatment_waiting' ? el('div', { class: 'banner banner--info' }, [icon('calendar', { size: 16 }),
@@ -1713,6 +1797,12 @@ export function stillToDo(priorVisits) {
   });
   return [...open.values()];
 }
+// v0.0.26: a cleaning on the chart — a cleaning box ticked, or teeth tagged
+// for it — which is the hygienist's work, not a treatment chair's.
+export function cleaningPlanned(payload) {
+  const c = (payload && payload.cleaning) || {};
+  return Object.entries(c).some(([k, v]) => (k === 'teeth' ? Array.isArray(v) && v.length > 0 : k !== 'quad_detail' && v === true));
+}
 // Is anything planned for a treatment chair at this visit? The rule the
 // Treatment waiting list's Treatment column reads (db.treatmentNeeds).
 export function plannedForThisVisit(payload) {
@@ -1759,13 +1849,6 @@ function ghostBtn(name, label, onClick) { return el('button', { class: 'btn btn-
 function softBtn(name, label, onClick) { return el('button', { class: 'btn btn--soft btn--sm', type: 'button', onClick }, [icon(name, { size: 15 }), label]); }
 function backBtn(onClick) { return el('button', { class: 'btn btn--ghost btn--sm', onClick }, [icon('back', { size: 15 }), t('common.back')]); }
 function chevronBtn(label, onClick) { return el('button', { class: 'btn btn--primary btn--sm', onClick }, [label, icon('chevron', { size: 15 })]); }
-// "waiting 25m" / "waiting 1h 5m", from when the patient was parked.
-function waitedFor(iso) {
-  const ms = Date.now() - new Date(iso).getTime();
-  if (isNaN(ms)) return '';
-  const m = Math.max(0, Math.round(ms / 60000));
-  return `waiting ${m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm'}`;
-}
 function flagDot(n) { return el('span', { class: 'flag-dot' }, [icon('flag', { size: 13 }), String(n)]); }
 
 // Seed the odontogram from existing treatment + triage so the mouth reflects

@@ -1049,3 +1049,18 @@ body.survey-open{ overflow:hidden; }
 .kiosk-closed-done{ margin-top:10px; min-width:160px; }
 .btn.reg-checkin.is-closed{ background:var(--danger-soft); color:var(--danger); border-color:var(--danger-border); }
 .banner--alert .btn .icon{ color:inherit; }
+
+/* v0.0.26: Vitals — the health questions a desk walk-in is asked here */
+.health-qs-card--todo{ border-color:var(--warning-border); background:var(--warning-soft); }
+.health-q-rows{ display:flex; flex-direction:column; gap:8px; }
+.health-q-row{ display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+
+/* v0.0.26: arrival time and a wait that keeps counting, on every queue */
+.wait-col{ white-space:nowrap; }
+.wait-cell{ display:inline-flex; flex-direction:column; gap:1px; line-height:1.2; }
+.wait-timer{ font-weight:var(--fw-semibold); font-variant-numeric:tabular-nums; }
+.wait-timer--warn{ color:var(--warning); }
+.wait-timer--long{ color:var(--danger); }
+.wait-order-note{ margin:0 0 8px; }
+.board-head-right{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; justify-content:flex-end; }
+.crm-chip .wait-timer{ font-weight:inherit; }

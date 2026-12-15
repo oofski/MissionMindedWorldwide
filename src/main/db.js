@@ -302,6 +302,12 @@ function migrate() {
   // v0.0.24: pre-registration time slots — { start, end, per_hour } as JSON,
   // or NULL for none (the online form then asks no arrival time).
   addColumn('events', 'slots', 'TEXT');
+  // v0.0.26: who asks a walk-in the health questions. NULL or 'vitals' (the
+  // default): the check-in screen takes only the basics and the nurse asks the
+  // medical and dental questions at Vitals. 'checkin': the whole questionnaire
+  // at check-in, as before (a self-service kiosk). Pre-registered patients
+  // always answer it themselves on the online form.
+  addColumn('events', 'walkin_health', 'TEXT');
   addColumn('patients', 'dismissed_by_name', 'TEXT');
   // v1.5.24: the front desk confirms the patient is physically here and ready to
   // be seen (consents checked, station assigned). Pre-registered patients can sit
@@ -1418,16 +1424,20 @@ function checkEventDays(start, end, slots) {
   if (end && start && String(end) < String(start)) throw new Error('The End date is before the Start date.');
   if (slots && !start) throw new Error('Time slots need the clinic\'s date — set the Start date.');
 }
-function createEvent(actor, { name, location, start_date, end_date, languages, cities, slots }) {
+// Who asks a walk-in the health questions: 'vitals' (the default) or 'checkin'.
+function sanitizeWalkinHealth(v) {
+  return v === 'checkin' ? 'checkin' : null;
+}
+function createEvent(actor, { name, location, start_date, end_date, languages, cities, slots, walkin_health }) {
   if (!name) throw new Error('Event name is required.');
   const slotsVal = sanitizeSlots(slots);
   checkEventDays(start_date || (slotsVal ? '' : today()), end_date, slotsVal);
   // Its sync id now, not at the next sync: its pre-registration link is made
   // from it, and is shown as soon as the event is (v0.0.24).
   const info = db.prepare(
-    `INSERT INTO events (uid, name, location, start_date, end_date, languages, active, created_at, cities, slots)
-     VALUES (?,?,?,?,?,?,1,?,?,?)`
-  ).run(crypto.randomUUID(), name, location || '', start_date || today(), end_date || '', languages || 'en,es', now(), sanitizeCities(cities), slotsVal);
+    `INSERT INTO events (uid, name, location, start_date, end_date, languages, active, created_at, cities, slots, walkin_health)
+     VALUES (?,?,?,?,?,?,1,?,?,?,?)`
+  ).run(crypto.randomUUID(), name, location || '', start_date || today(), end_date || '', languages || 'en,es', now(), sanitizeCities(cities), slotsVal, sanitizeWalkinHealth(walkin_health));
   audit(actor, 'create', 'event', info.lastInsertRowid, name);
   return db.prepare('SELECT * FROM events WHERE id = ?').get(info.lastInsertRowid);
 }
@@ -1447,7 +1457,7 @@ function setActiveEvent(actor, id) {
   return db.prepare('SELECT * FROM events WHERE id = ?').get(id);
 }
 
-function updateEvent(actor, id, { name, location, start_date, end_date, languages, cities, slots }) {
+function updateEvent(actor, id, { name, location, start_date, end_date, languages, cities, slots, walkin_health }) {
   const e = db.prepare('SELECT * FROM events WHERE id = ?').get(id);
   if (!e) throw new Error('Event not found.');
   // An update that does not mention cities leaves the list alone; an empty
@@ -1456,9 +1466,10 @@ function updateEvent(actor, id, { name, location, start_date, end_date, language
   const startVal = start_date ?? e.start_date, endVal = end_date ?? e.end_date;
   checkEventDays(startVal, endVal, slotsVal);
   db.prepare(
-    `UPDATE events SET name=?, location=?, start_date=?, end_date=?, languages=?, cities=?, slots=? WHERE id=?`
+    `UPDATE events SET name=?, location=?, start_date=?, end_date=?, languages=?, cities=?, slots=?, walkin_health=? WHERE id=?`
   ).run(name ?? e.name, location ?? e.location, startVal, endVal, languages ?? e.languages,
-    cities === undefined ? e.cities : sanitizeCities(cities), slotsVal, id);
+    cities === undefined ? e.cities : sanitizeCities(cities), slotsVal,
+    walkin_health === undefined ? sanitizeWalkinHealth(e.walkin_health) : sanitizeWalkinHealth(walkin_health), id);
   audit(actor, 'update', 'event', id, name || e.name);
   return db.prepare('SELECT * FROM events WHERE id = ?').get(id);
 }
@@ -1828,10 +1839,22 @@ function startVisitFromExisting(actor, sourceId) {
     medical.conditions = medical.conditions.filter((k) => k !== 'pregnant');
     if (!medical.conditions.length) delete medical.conditions_none;
   }
+  // v0.0.26: a new visit started at the desk is a walk-in like any other —
+  // unless the event has walk-ins answer the questionnaire at check-in, the
+  // nurse goes through the carried-over history (and asks what is asked
+  // again) at Vitals before signing the patient off.
+  const demographics = { ...(src.demographics || {}) };
+  // Started at the desk today: not the online pre-registration an earlier
+  // visit may have been (its arrival clock waited for a confirmation that a
+  // patient standing at the desk never gets, and the report counted it).
+  delete demographics.preregistered; delete demographics.prereg_at; delete demographics.prereg_slot;
+  const ev = db.prepare('SELECT walkin_health FROM events WHERE id = ?').get(Number(getSetting('active_event_id')));
+  if (ev && ev.walkin_health === 'checkin') delete demographics.health_questions;
+  else demographics.health_questions = 'vitals';
   return createPatient(actor, {
     first_name: src.first_name, last_name: src.last_name, dob: src.dob, gender: src.gender,
     phone: src.phone, email: src.email, language: src.language,
-    demographics: src.demographics || {}, medical_history: medical,
+    demographics, medical_history: medical,
     dental_history: dental, consents: [],
   });
 }
@@ -2322,6 +2345,11 @@ function getPatient(id) {
   p.completed_by_name = t ? (t.completed_by_name || nameOf(t.completed_by)) : null;
   p.dismissed_by_name = p.dismissed_by_name || nameOf(p.dismissed_by);
   p.lock = lockInfo(t, p.completed_by_name, p.status);
+  // v0.0.26: the health questions the nurse still has to ask at Vitals.
+  p.health_pending = p.status === 'checked_in' ? healthQuestionsGap(p) : null;
+  // Each history on its own, so Vitals can tick whichever was asked first.
+  p.health_parts = healthQuestionsParts(p);
+  p.health_at_vitals = !!(p.demographics && p.demographics.health_questions === 'vitals');
   return p;
 }
 
@@ -2516,6 +2544,39 @@ function requireVitals(patientId) {
     throw new Error('Record a blood pressure or pulse first — vitals are needed before Dental Triage or the hygienist.');
   }
 }
+// v0.0.26: a walk-in registered at the check-in screen gives only the basics
+// there (demographics.health_questions === 'vitals'), and the nurse asks the
+// medical and dental questions at Vitals. What is still unasked: 'medical',
+// 'dental', or null when nothing is (and for every other patient — the
+// pre-registered answer the questionnaire themselves on the online form).
+function healthQuestionsParts(p) {
+  const obj = (v) => (typeof v === 'string' ? safeJson(v, {}) : v) || {};
+  const demo = obj(p && p.demographics);
+  if (demo.health_questions !== 'vitals') return null;
+  const ML = require('./medicalLabels');
+  const dental = obj(p.dental_history);
+  return {
+    medical: !ML.firstMissingMedical(obj(p.medical_history)),
+    dental: !(blank(dental.prior_dentist) || DENTAL_ANSWER_KEYS.some((k) => blank(dental[k]))),
+  };
+}
+function healthQuestionsGap(p) {
+  const parts = healthQuestionsParts(p);
+  if (!parts) return null;
+  return !parts.medical ? 'medical' : !parts.dental ? 'dental' : null;
+}
+const HEALTH_GAP_MSG = {
+  medical: 'Ask the patient the health questions first: the medical history is not done yet. Use "Ask now" under Health questions.',
+  dental: 'Ask the patient the health questions first: the dental history is not done yet. Use "Ask now" under Health questions.',
+};
+// Leaving Vitals needs the health questions asked — the dentist and the
+// hygienist read allergies, medicines and conditions from them.
+function requireHealthQuestions(patientId) {
+  const p = db.prepare('SELECT status, demographics, medical_history, dental_history FROM patients WHERE id = ?').get(patientId);
+  if (!p || p.status !== 'checked_in') return;
+  const gap = healthQuestionsGap(p);
+  if (gap) throw new Error(HEALTH_GAP_MSG[gap]);
+}
 function routePatient(actor, patientId, route) {
   if (!ROUTES.includes(route)) throw new Error('Choose where the patient goes next: Dental Triage, the hygienist, or both.');
   // The cleaning station may route, but only for its one hand-off: "Transfer
@@ -2530,6 +2591,7 @@ function routePatient(actor, patientId, route) {
   // move (Management) is how a finished patient is sent somewhere again.
   assertNotLocked(actor, patientId);
   requireVitals(patientId);
+  requireHealthQuestions(patientId);
   const tr = db.prepare('SELECT id FROM triage WHERE patient_id = ?').get(patientId);
   // The router's name is written with the id. It used to be left alone, so a
   // name that arrived by sync from the FIRST routing kept naming that person
@@ -2982,6 +3044,10 @@ function listPatients({ eventId, search } = {}) {
       // consents this visit needs are actually signed.
       arrived_at: p.arrived_at || null,
       visit_type: (pt.dental_history && pt.dental_history.visit_type) || null,
+      // v0.0.26: a walk-in whose health questions the nurse still has to ask
+      // at Vitals ('medical' or 'dental'), or null.
+      health_pending: pt.status === 'checked_in' ? healthQuestionsGap(pt) : null,
+      health_at_vitals: !!(pt.demographics && pt.demographics.health_questions === 'vitals'),
       ...(() => {
         // Which consents are still unsigned, so the desk's "Sign consent" asks
         // for exactly those.
@@ -3023,6 +3089,9 @@ function listPatients({ eventId, search } = {}) {
       // for a treatment chair with it, as something to check before starting:
       // finishing their cleaning leaves them waiting, and in that queue.
       cleaning_on_chart: didCleaning(tx),
+      // v0.0.26: when the visit was finished — how long check-out's queue
+      // has waited.
+      completed_at: tx ? tx.completed_at || null : null,
     };
   });
 }
@@ -4118,12 +4187,13 @@ function importClinicBundle(actor, bundle) {
       eventId = ev.id;
     } else {
       const info = db.prepare(
-        `INSERT INTO events (uid, name, location, start_date, end_date, languages, active, created_at, selected_at, cities, slots)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+        `INSERT INTO events (uid, name, location, start_date, end_date, languages, active, created_at, selected_at, cities, slots, walkin_health)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
       ).run(b.event.uid || crypto.randomUUID(), b.event.name, b.event.location || '', b.event.start_date || today(),
         b.event.end_date || '', b.event.languages || 'en,es', 0, b.event.created_at || now(), null,
         b.event.cities == null ? null : sanitizeCities(safeJson(b.event.cities, b.event.cities)),
-        (() => { try { return sanitizeSlots(b.event.slots); } catch (_) { return null; } })());
+        (() => { try { return sanitizeSlots(b.event.slots); } catch (_) { return null; } })(),
+        sanitizeWalkinHealth(b.event.walkin_health));
       eventId = info.lastInsertRowid;
     }
 
@@ -4840,7 +4910,9 @@ const SYNC_COLS = {
   // cities: the check-in City list, so every station and the online form offer
   // the same towns.
   // slots (v0.0.24): the pre-registration time slots, which the online form reads.
-  event: ['name', 'location', 'start_date', 'end_date', 'languages', 'active', 'created_at', 'selected_at', 'cities', 'slots'],
+  // walkin_health (v0.0.26): who asks a walk-in the health questions, so every
+  // check-in station and Vitals station works the same way.
+  event: ['name', 'location', 'start_date', 'end_date', 'languages', 'active', 'created_at', 'selected_at', 'cities', 'slots', 'walkin_health'],
   // Staff account. salt+hash travel so the account can sign in on every laptop;
   // event scoping travels via event_uid (the parent), NULL for global admins.
   user: ['username', 'full_name', 'role', 'salt', 'hash', 'active', 'created_at'],
@@ -5909,7 +5981,7 @@ module.exports = {
   updatePatientSection, SECTION_ROLES, unlockRecord, lockRecord, assertNotLocked,
   findPatientByCode,
   listIncompletePatients, deleteIncompletePatients,
-  saveVitals, VITAL_LIMITS, routePatient, updateConsentTeeth, signTreatment, addPatientConsent, dismissPatient, adminMovePatient, patientAudit, importPatientFromPortable,
+  saveVitals, VITAL_LIMITS, routePatient, healthQuestionsGap, updateConsentTeeth, signTreatment, addPatientConsent, dismissPatient, adminMovePatient, patientAudit, importPatientFromPortable,
   arrivalReadiness, confirmArrival, routeFromVisitType, visitNeedsSurgeryConsent,
   saveTriage, saveTreatment,
   addXray, updateXrayTooth, getXray, listXrays, deleteXray,

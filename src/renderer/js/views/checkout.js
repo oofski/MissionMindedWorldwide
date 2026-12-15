@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { statusPill } from './dashboard.js';
 import { sortedByName } from '../patientSort.js';
+import { sortedByWait, waitCell, waitOrderNote, clockText } from '../waitTimes.js';
 import { openExitSurvey, surveyStatus } from '../components/exitSurvey.js';
 import { QUESTIONS as SURVEY_QUESTIONS } from '../../i18n/exitSurvey.js';
 import { scanBox } from '../components/wristband.js';
@@ -47,7 +48,9 @@ export function renderCheckout(ctx, params = {}) {
     // rather than one at a time, so a queue of thirty is one round trip's worth
     // of waiting rather than thirty.
     const patients = await api.listPatients({});
-    const ready = sortedByName(patients.filter((p) => p.status === 'completed'));
+    // v0.0.26: the longest wait since the visit was finished first — the top
+    // goes next. (Checked out stays A–Z: it is looked things up in.)
+    const ready = sortedByWait(patients.filter((p) => p.status === 'completed'));
     const done = sortedByName(patients.filter((p) => p.status === 'dismissed'));
     (await Promise.all(ready.map((p) => api.getPatient(p.id).catch(() => null))))
       .forEach((full, i) => { if (full) ready[i].exit_survey = full.exit_survey; });
@@ -77,6 +80,9 @@ export function renderCheckout(ctx, params = {}) {
         ]),
         el('td', { class: 'num' }, [p.age != null ? String(p.age) : '—']),
         el('td', {}, [p.complaint || '—']),
+        el('td', { class: 'wait-col' }, [isDone
+          ? el('span', { class: 'subtle small' }, [p.dismissed_at ? `Left ${clockText(p.dismissed_at)}` : ''])
+          : waitCell(p)]),
         el('td', {}, [statusPill(p.status, p),
           p.unsigned ? el('span', { class: 'pill pill--warning', style: 'margin-left:6px', title: 'Completed without the provider\'s signature' }, [el('span', { class: 'pill-dot' }), 'Not signed']) : null,
           // Green "Left" tag once the patient has actually been checked out.
@@ -101,9 +107,10 @@ export function renderCheckout(ctx, params = {}) {
       el('div', { style: 'margin-bottom:var(--space-4)' }, [scanBox({ onFound: (pt) => onScan(pt) })]),
       el('div', { class: 'card' }, [
         el('div', { class: 'card-title' }, [icon('checkCircle', { size: 15 }), 'Ready to check out']),
+        ready.length > 1 ? waitOrderNote() : null,
         el('div', { class: 'data-table-wrap' }, [el('table', { class: 'data-table' }, [
-          el('thead', {}, [el('tr', {}, ['Patient', 'Age', 'Complaint', 'Status', ''].map((h) => el('th', {}, [h])))]),
-          el('tbody', {}, ready.length ? ready.map(rowFor) : [el('tr', {}, [el('td', { colspan: 5, class: 'empty' }, ['No patients waiting for check-out.'])])]),
+          el('thead', {}, [el('tr', {}, ['Patient', 'Age', 'Complaint', 'Waiting', 'Status', ''].map((h) => el('th', {}, [h])))]),
+          el('tbody', {}, ready.length ? ready.map(rowFor) : [el('tr', {}, [el('td', { colspan: 6, class: 'empty' }, ['No patients waiting for check-out.'])])]),
         ])]),
       ]),
       done.length ? el('div', { class: 'card' }, [

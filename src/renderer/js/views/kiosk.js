@@ -4,7 +4,7 @@ import { t, tRaw, getLang, setLang, languageList, visitTypeLabel, speak, stopSpe
 import { textField } from '../forms.js';
 import { SignatureField } from '../components/signatureField.js';
 import { SIGN_HELP, SIGN_REQUIRED, DEEMED_NOTICE, DEEMED_REQUIRED, consentVersion } from '../components/consentForm.js';
-import { demographicsSection, medicalHistorySection, dentalHistorySection, eventCities, eventState, matchCity, refuseGaps, clearMarksOnAnswer } from '../components/intakeSections.js';
+import { demographicsSection, medicalHistorySection, dentalHistorySection, visitTypeSection, eventCities, eventState, matchCity, refuseGaps, clearMarksOnAnswer } from '../components/intakeSections.js';
 import { medicalDisplay } from '../medicalHistory.js';
 import { api } from '../api.js';
 import { store } from '../store.js';
@@ -26,6 +26,11 @@ export function renderKiosk(ctx) {
   let eventCityList = []; // the active event's City dropdown; empty = a text box
   let eventStateCode = ''; // the state the event is held in, which State starts on
   let closedNote = null; // v0.0.25: registration closed (the administrator's message, or '')
+  // v0.0.26: who asks a walk-in the health questions — the nurse at Vitals
+  // (the default), or the patient here ('checkin', the event's setting).
+  // Settled when the patient starts, so it cannot change under them.
+  let healthAtVitals = true;
+  const readHealthMode = (ev) => { if (ev) healthAtVitals = ev.walkin_health !== 'checkin'; };
 
   // Step builders return { title, node, collect } — collect() validates and
   // writes into `data`, returning false to block navigation.
@@ -39,7 +44,11 @@ export function renderKiosk(ctx) {
   const drafts = {};
 
   function computeSteps() {
-    const list = [stepDemographics, stepMedical, stepDental, stepGeneralConsent];
+    // Health questions at Vitals: only the basics here, and what the patient
+    // needs today (it decides the station and the oral surgery consent).
+    const list = healthAtVitals
+      ? [stepDemographics, stepVisit, stepGeneralConsent]
+      : [stepDemographics, stepMedical, stepDental, stepGeneralConsent];
     if (data.dental_history.may_need_extraction === 'yes') list.push(stepSurgeryConsent);
     // No longer an extraction: the surgery consent is not submitted with a
     // cleaning. Its draft stays, should the patient change their mind again.
@@ -111,6 +120,7 @@ export function renderKiosk(ctx) {
     // Closed since this screen opened — here, or on another laptop and synced
     // in? Asked again now, before the patient fills anything in.
     const stillOpen = api.activeEvent().then((ev) => {
+      readHealthMode(ev);
       if (ev && ev.registration && ev.registration.closed) { closedNote = ev.registration.note || ''; return false; }
       return true;
     }).catch(() => true);
@@ -216,6 +226,28 @@ export function renderKiosk(ctx) {
         const out = sec.collect();
         if (!out) return false;
         data.dental_history = out;
+        return true;
+      },
+    };
+  }
+
+  // v0.0.26: the walk-in's one dental question at check-in.
+  function stepVisit() {
+    const sec = visitTypeSection(data.dental_history);
+    return {
+      title: L({ en: 'Your visit today', es: 'Su visita de hoy', ru: 'Ваш визит сегодня' }),
+      node: el('div', {}, [
+        sec.node,
+        el('p', { class: 'muted kiosk-health-later', style: 'margin-top:var(--space-4)' }, [L({
+          en: 'A nurse will ask you about your health and your teeth at the next station.',
+          es: 'Una enfermera le hará preguntas sobre su salud y sus dientes en la siguiente estación.',
+          ru: 'Медсестра задаст вам вопросы о здоровье и зубах на следующем этапе.',
+        })]),
+      ]),
+      collect: () => {
+        const out = sec.collect();
+        if (!out) return false;
+        data.dental_history = { ...data.dental_history, ...out };
         return true;
       },
     };
@@ -431,15 +463,20 @@ export function renderKiosk(ctx) {
         row(t('intake.dob'), data.dob),
         row(t('intake.phone'), data.phone),
         row(t('intake.city'), [data.demographics.city, data.demographics.state].filter(Boolean).join(', ')),
-        row(t('intake.allergiesTitle'), allergyText),
-        row(t('intake.conditionsTitle'), md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? t('common.none') : '')),
-        md.unsure.length ? row(t('intake.unsure'), md.unsure.map((c) => c.label).join(', ')) : null,
-        row(t('intake.medsTitle'), md.medsNone ? t('intake.noMeds') : md.meds.map((x) => medLabel.get(x.key) || x.name).join(', ')),
-        row(t('intake.majorSurgery'), md.surgery === 'yes' && md.surgerySites.length
-          ? `${answerLabel('yes')} — ${md.surgerySites.join(', ')}` : answerLabel(md.surgery)),
-        row(t('intake.tobacco'), answerLabel(md.smoke)),
+        ...(healthAtVitals ? [
+          row(L({ en: 'Health questions', es: 'Preguntas de salud', ru: 'Вопросы о здоровье' }),
+            L({ en: 'A nurse asks them at the next station', es: 'Una enfermera se las hará en la siguiente estación', ru: 'Их задаст медсестра на следующем этапе' })),
+        ] : [
+          row(t('intake.allergiesTitle'), allergyText),
+          row(t('intake.conditionsTitle'), md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? t('common.none') : '')),
+          md.unsure.length ? row(t('intake.unsure'), md.unsure.map((c) => c.label).join(', ')) : null,
+          row(t('intake.medsTitle'), md.medsNone ? t('intake.noMeds') : md.meds.map((x) => medLabel.get(x.key) || x.name).join(', ')),
+          row(t('intake.majorSurgery'), md.surgery === 'yes' && md.surgerySites.length
+            ? `${answerLabel('yes')} — ${md.surgerySites.join(', ')}` : answerLabel(md.surgery)),
+          row(t('intake.tobacco'), answerLabel(md.smoke)),
+        ]),
         row(L({ en: 'What you need today', es: 'Qué necesita hoy', ru: 'Что вам нужно сегодня' }), visitTypeLabel(dh.visit_type)),
-        row(t('intake.priorDentist'), priorDentistLabel(dh.prior_dentist)),
+        healthAtVitals ? null : row(t('intake.priorDentist'), priorDentistLabel(dh.prior_dentist)),
         row(
           L({ en: 'Who you will see', es: 'A quién verá', ru: 'К кому вы обратитесь' }),
           routeForVisitType(dh.visit_type) === 'hygienist' ? L({ en: 'Hygienist', es: 'Higienista', ru: 'Гигиенист' })
@@ -480,8 +517,18 @@ export function renderKiosk(ctx) {
     // "Submit" tap bypasses forward-nav collect()).
     const ok = current && current.collect ? current.collect() : true;
     if (ok === false) return;
+    // v0.0.26: the basics only — marked so Vitals asks the health questions
+    // and will not sign the patient off until they are asked.
+    const payload = healthAtVitals
+      ? {
+          ...data,
+          demographics: { ...data.demographics, health_questions: 'vitals' },
+          medical_history: {},
+          dental_history: { visit_type: data.dental_history.visit_type, may_need_extraction: data.dental_history.may_need_extraction },
+        }
+      : data;
     try {
-      const patient = await api.createPatient(data);
+      const patient = await api.createPatient(payload);
       showThankYou(patient);
     } catch (e) {
       // Closed while the patient was filling it in (here or on another laptop).
@@ -542,6 +589,7 @@ export function renderKiosk(ctx) {
   renderGate();
   const eventLoaded = Promise.race([
     api.activeEvent().then((ev) => {
+      if (!started) readHealthMode(ev);
       eventCityList = eventCities(ev);
       eventStateCode = eventState(ev);
       if (ev && ev.languages) { eventLangs = ev.languages; if (!started) renderGate(); }
