@@ -43,6 +43,22 @@ let instanceSeq = 0;
 
 function showWhen(node, on) { node.style.display = on ? '' : 'none'; }
 
+// v0.0.27: a form is laid out as a few labelled groups — a card each at the
+// kiosk, a heading and a rule in a staff editor — instead of one long grid.
+// Presentation only: each group holds the very fields it was given, in the
+// order given, so every question, label and rule is the one it was.
+function group({ title = '', hint = '', tag = '', className = '', kids = [] } = {}) {
+  return el('section', { class: `intake-group ${className}`.trim() }, [
+    title || hint ? el('header', { class: 'intake-group-head' }, [
+      title ? el('h3', { class: 'intake-group-title' }, [title, tag ? el('span', { class: 'intake-group-tag' }, [tag]) : null]) : null,
+      hint ? el('p', { class: 'intake-group-hint' }, [hint]) : null,
+    ]) : null,
+    ...kids.filter(Boolean),
+  ]);
+}
+const grid = (kids) => el('div', { class: 'form-grid' }, kids.filter(Boolean));
+const span2 = (n) => el('div', { class: 'span-2' }, [n]);
+
 // A stored answer the dropdown does not offer — typed before the question was a
 // dropdown ("Facebook group", "Dr. Prior"), or a key from a newer build's list —
 // becomes an option of its own, labelled as recorded and selected. forms.js
@@ -332,18 +348,39 @@ export function demographicsSection(initial = {}, { staff = false, cities = [], 
   referral.input.addEventListener('change', syncReferralOther);
   syncReferralOther();
 
-  // First and last name stay the first two text inputs of the step.
-  const node = el('div', { class: 'form-grid' }, [
-    first.node, last.node, dob.node, gender.node, phone.node, email.node,
-    el('div', { class: 'span-2' }, [address.node]),
-    city.node, stateF.node,
-    cityOtherWrap,
-    el('div', { class: 'span-2' }, [mailing.node]),
-    marital.node, emName.node, emPhone.node,
-    raceField,
-    servicesField,
-    el('div', { class: 'span-2' }, [referral.node]),
-    referralOtherWrap,
+  // Six short groups rather than one grid of fifteen fields: who the patient
+  // is, how to reach them, where they live, who to call, what they are here
+  // for, and the questions they may skip (none of those is required). Within
+  // a group the fields come in the order they always have, and first and
+  // last name stay the first two text inputs of the step.
+  const node = el('div', { class: 'intake-groups demographics-form' }, [
+    group({
+      title: L({ en: 'Your name, birthday and gender', es: 'Su nombre, fecha de nacimiento y género', ru: 'Имя, дата рождения и пол' }),
+      kids: [grid([first.node, last.node, dob.node, gender.node])],
+    }),
+    group({
+      title: L({ en: 'How to reach you', es: 'Cómo comunicarnos con usted', ru: 'Как с вами связаться' }),
+      kids: [grid([phone.node, email.node])],
+    }),
+    group({
+      title: L({ en: 'Where you live', es: 'Dónde vive', ru: 'Где вы живёте' }),
+      kids: [grid([span2(address.node), city.node, stateF.node, cityOtherWrap, span2(mailing.node)])],
+    }),
+    group({
+      title: L({ en: 'Emergency contact', es: 'Contacto de emergencia', ru: 'Контакт на случай ЧП' }),
+      hint: L({ en: 'Someone we can call in an emergency.', es: 'Alguien a quien podamos llamar en caso de emergencia.', ru: 'Кому мы можем позвонить в экстренном случае.' }),
+      kids: [grid([emName.node, emPhone.node])],
+    }),
+    group({
+      title: L({ en: 'What brings you in', es: 'Por qué viene', ru: 'Цель визита' }),
+      kids: [grid([servicesField])],
+    }),
+    group({
+      title: L({ en: 'A few more questions', es: 'Algunas preguntas más', ru: 'Ещё несколько вопросов' }),
+      tag: L({ en: 'Optional', es: 'Opcional', ru: 'Необязательно' }),
+      className: 'intake-group--optional',
+      kids: [grid([marital.node, raceField, span2(referral.node), referralOtherWrap])],
+    }),
   ]);
 
   const peek = () => ({
@@ -584,12 +621,14 @@ export function medicalHistorySection(initial = {}, { staff = false } = {}) {
   ]);
 
   // Order on screen is the order his form asks it, and the order refusals come in.
-  const node = el('div', { class: 'medical-form' }, [
-    el('div', { class: 'form-grid' }, [el('div', { class: 'span-2' }, [underTx.node])]),
-    condField,
-    medField,
-    el('div', { class: 'form-grid' }, [surgery.node, smoke.node, siteWrap]),
-    allergyField,
+  // Each part is a group of its own (v0.0.27) — a card at the kiosk — so the
+  // long list reads as five questions, not one wall of buttons.
+  const node = el('div', { class: 'medical-form intake-groups' }, [
+    group({ kids: [grid([span2(underTx.node)])] }),
+    group({ kids: [condField] }),
+    group({ kids: [medField] }),
+    group({ kids: [grid([surgery.node, smoke.node, siteWrap])] }),
+    group({ kids: [allergyField] }),
   ]);
 
   const medsPicked = () => medGrid.get();
@@ -731,8 +770,11 @@ export function dentalHistorySection(initial = {}, { staff = false, includeVisit
   let visit = null;
   if (includeVisitType) visit = visitScale(dh.visit_type);
 
-  const node = el('div', {}, [
-    el('div', { class: 'form-grid' }, [prior.node, ...QUESTIONS.map((q) => q.field.node)]),
+  // The last visit and the eight questions in one group, laid out at the kiosk
+  // as a list — each question on its line, its Yes / No at the end of it —
+  // then "What do you need today?" in its own box, as before.
+  const node = el('div', { class: 'intake-groups dental-form' }, [
+    group({ className: 'intake-group--qlist', kids: [el('div', { class: 'form-grid intake-qlist' }, [span2(prior.node), ...QUESTIONS.map((q) => q.field.node)])] }),
     visit ? visit.node : null,
   ]);
 
@@ -814,13 +856,15 @@ function visitScale(storedKey) {
   const surgeryNote = L({ en: 'An oral surgery consent will be added.', es: 'Se agregará un consentimiento de cirugía oral.', ru: 'Будет добавлено согласие на операцию.' });
   const visitRange = el('input', { type: 'range', min: '1', max: '4', step: '1', value: String(visitNum || 1), class: 'visit-range', style: 'width:100%;accent-color:var(--accent);height:28px' });
   const visitDesc = el('div', { class: 'visit-desc', style: 'min-height:26px;margin-top:6px;font-weight:var(--fw-semibold)' });
+  // The four answers as large tap targets (v0.0.27: styled by class,
+  // .visit-tick in chart.css, rather than inline, so a touch screen can make
+  // them big; the chosen one is .is-on).
   const visitTicks = VOPTS.map((o, i) => el('button', {
-    type: 'button',
-    style: 'flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border:var(--border-line);border-radius:var(--radius-sm);background:var(--surface);cursor:pointer',
+    type: 'button', class: 'visit-tick', 'aria-pressed': 'false',
     onClick: () => setVisit(i + 1),
   }, [
-    el('span', { style: 'font-size:var(--fs-h3);font-weight:var(--fw-bold)' }, [String(i + 1)]),
-    el('span', { style: 'font-size:var(--fs-2xs);text-align:center;line-height:1.15' }, [o.label]),
+    el('span', { class: 'visit-tick-n' }, [String(i + 1)]),
+    el('span', { class: 'visit-tick-label' }, [o.label]),
   ]));
   function paintVisit() {
     // Dim the track until a choice is actually made, so the thumb parked at 1
@@ -828,9 +872,8 @@ function visitScale(storedKey) {
     visitRange.style.opacity = visitNum ? '1' : '0.45';
     visitTicks.forEach((tk, i) => {
       const on = visitNum === i + 1;
-      tk.style.borderColor = on ? 'var(--accent)' : '';
-      tk.style.background = on ? 'var(--accent-soft, rgba(20,150,140,0.12))' : 'var(--surface)';
-      tk.style.boxShadow = on ? 'inset 0 0 0 1px var(--accent)' : '';
+      tk.classList.toggle('is-on', on);
+      tk.setAttribute('aria-pressed', String(on));
     });
     clear(visitDesc);
     if (visitNum) {
@@ -853,11 +896,11 @@ function visitScale(storedKey) {
   visitRange.addEventListener('click', commitVisit);
   visitRange.addEventListener('keyup', commitVisit);
   paintVisit();
-  const node = el('div', { class: 'highlight-field' }, [
+  const node = el('div', { class: 'highlight-field visit-scale' }, [
     el('span', { class: 'field-label' }, [visitQ]),
     visitDesc,
     visitRange,
-    el('div', { style: 'display:flex;gap:8px;margin-top:10px' }, visitTicks),
+    el('div', { class: 'visit-ticks' }, visitTicks),
   ]);
   return { node, get: () => (visitNum ? VOPTS[visitNum - 1] : null) };
 }

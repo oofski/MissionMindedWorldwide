@@ -246,4 +246,243 @@
 /* === end station: check-out === */
 
 /* === station: check-in === */
+/* The check-in kiosk (views/kiosk.js) as a walk-through: the steps named
+   across the top, each step's heading and a line on what it is about, the
+   long forms in a few labelled cards, big touch targets, and Back / Next at
+   the foot. The intake groups (components/intakeSections.js) are also what a
+   staff member edits a section in, so they read there as headed sections. */
+
+/* ---- The top bar: logo, the steps by name, exit ---- */
+.kiosk .kiosk-header{
+  display:flex; align-items:center; gap:20px; padding:12px 24px;
+  background:var(--surface); border-bottom:1px solid var(--border); flex:none;
+}
+.kiosk .kiosk-logo{ height:36px; flex:none; }
+.kiosk .kiosk-exit{ margin-left:0; flex:none; width:40px; height:40px; }
+.kiosk-steps{
+  flex:1; min-width:0; display:flex; align-items:center; justify-content:center;
+  list-style:none; margin:0; padding:0;
+}
+.kiosk-steps{ overflow:hidden; }
+.kiosk-steps-item{ display:flex; align-items:center; flex:none; }
+.kiosk-steps-item + .kiosk-steps-item::before{
+  content:''; flex:none; width:24px; height:2px; margin:0 6px; border-radius:2px; background:var(--border-strong);
+}
+.kiosk-steps-item.is-done + .kiosk-steps-item::before{ background:var(--success); }
+.kiosk-steps-btn{
+  display:inline-flex; align-items:center; gap:8px; min-width:0; max-width:100%;
+  height:40px; padding:0 14px 0 6px; border-radius:var(--radius-full); border:1px solid transparent;
+  background:transparent; font:inherit; font-size:var(--fs-sm); font-weight:var(--fw-semibold);
+  color:var(--text-subtle); white-space:nowrap;
+}
+.kiosk-steps-n{
+  flex:none; display:inline-grid; place-items:center; width:28px; height:28px; border-radius:50%;
+  background:var(--surface-sunken); color:var(--text-muted); font-size:var(--fs-xs); font-weight:var(--fw-bold);
+}
+.kiosk-steps-label{ white-space:nowrap; }
+/* Too many names to fit: only the step on screen keeps its name. */
+.kiosk-steps.is-compact .kiosk-steps-item:not(.is-current) .kiosk-steps-label{ display:none; }
+.kiosk-steps.is-compact .kiosk-steps-item:not(.is-current) .kiosk-steps-btn{ padding-right:6px; }
+.kiosk-steps-item.is-current .kiosk-steps-btn{ background:var(--ink); color:#fff; }
+.kiosk-steps-item.is-current .kiosk-steps-n{ background:var(--cyan); color:var(--ink); }
+.kiosk-steps-item.is-done .kiosk-steps-btn{ color:var(--text); }
+.kiosk-steps-item.is-done .kiosk-steps-n{ background:var(--success-soft); color:var(--success); }
+.kiosk-steps-item.is-done button.kiosk-steps-btn{ cursor:pointer; border-color:var(--border); background:var(--surface); }
+.kiosk-steps-item.is-done button.kiosk-steps-btn:hover{ background:var(--surface-hover); }
+.kiosk-steps-btn:focus-visible{ outline:none; box-shadow:var(--focus-ring); }
+
+/* ---- The page: one centred column that scrolls the full width ---- */
+.kiosk .kiosk-body{ max-width:none; margin:0; padding:0; }
+.kiosk-body-inner{ max-width:900px; margin:0 auto; padding:28px 32px 48px; }
+.kiosk-intro{ margin:0 0 22px; }
+.kiosk .kiosk-step-label{
+  display:flex; flex-direction:column; gap:4px; margin:0;
+  font-size:28px; font-weight:var(--fw-bold); line-height:1.2; color:var(--text-strong); letter-spacing:var(--tracking-tight);
+}
+.kiosk-step-count{
+  font-size:var(--fs-xs); font-weight:var(--fw-bold); letter-spacing:var(--tracking-eyebrow);
+  text-transform:uppercase; color:var(--cyan-deep);
+}
+.kiosk-step-sep{ display:none; }
+.kiosk-step-hint{ margin:8px 0 0; font-size:var(--fs-base); color:var(--text-muted); line-height:1.5; }
+
+/* ---- Back and Next at the foot ---- */
+.kiosk .kiosk-nav{
+  display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:16px;
+  padding:12px 24px; flex:none; box-shadow:0 -6px 18px rgba(16,24,32,.06);
+}
+.kiosk .kiosk-nav > :first-child{ justify-self:start; }
+.kiosk .kiosk-nav > :last-child{ justify-self:end; }
+.kiosk .kiosk-nav .btn--lg{ height:52px; min-width:150px; padding:0 26px; font-size:16px; justify-content:center; }
+.kiosk-nav-next{ color:var(--text-muted); font-size:var(--fs-sm); text-align:center; }
+.kiosk-nav-next strong{ color:var(--text-strong); font-weight:var(--fw-semibold); }
+
+/* ---- Bigger, easier answers on a touch screen ---- */
+.kiosk .field{ gap:7px; margin-bottom:var(--space-4); }
+.kiosk .field-label{ font-size:var(--fs-sm); color:var(--text-strong); line-height:1.35; }
+.kiosk .field-hint{ font-size:var(--fs-sm); }
+.kiosk .input{ height:48px; font-size:16px; padding:10px 14px; }
+.kiosk .chip-btn{ min-height:46px; padding:0 18px; font-size:var(--fs-base); }
+.kiosk .choice-btn{ min-height:46px; min-width:64px; justify-content:center; font-size:var(--fs-base); }
+.kiosk .chip-select{ min-height:48px; padding:10px 14px; font-size:var(--fs-base); line-height:1.25; }
+.kiosk .tri-label{ font-size:var(--fs-base); }
+.kiosk .tri-row{ padding:8px 0; }
+.kiosk .tri-row .choice-btn{ min-height:44px; min-width:0; padding:0 12px; }
+.kiosk .tri-row.is-missing{ padding-left:10px; }
+/* A refusal's message sits above Back / Next, never over them. */
+body:has(.kiosk-nav) .toast-host{ bottom:92px; }
+.kiosk .cond-none{ height:44px; padding:0 18px; font-size:var(--fs-sm); }
+.kiosk .med-row .input{ height:48px; }
+.kiosk .big-check{ width:28px; height:28px; }
+
+/* ---- A form in a few labelled groups ---- */
+.intake-groups{ display:flex; flex-direction:column; }
+.intake-group-head{ margin:0 0 12px; }
+.intake-group-title{
+  display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0;
+  font-size:var(--fs-h3); font-weight:var(--fw-bold); color:var(--text-strong);
+}
+.intake-group-tag{
+  padding:2px 9px; border-radius:var(--radius-full); background:var(--surface-sunken);
+  font-size:var(--fs-2xs); font-weight:var(--fw-semibold); letter-spacing:var(--tracking-eyebrow);
+  text-transform:uppercase; color:var(--text-muted);
+}
+.intake-group-hint{ margin:3px 0 0; font-size:var(--fs-sm); color:var(--text-muted); }
+.intake-group > .intake-block:first-child{ margin-top:0; }
+/* In a staff editor: a heading and a rule between groups. */
+.intake-group + .intake-group{ border-top:var(--divider); padding-top:var(--space-4); margin-top:var(--space-1); }
+/* At the kiosk: a card each. */
+.kiosk .intake-groups{ gap:16px; }
+.kiosk .intake-group{
+  background:var(--surface); border:1px solid rgba(20,23,25,.07); border-radius:var(--radius-md);
+  padding:20px 24px 6px; box-shadow:var(--shadow-sm);
+}
+.kiosk .intake-group + .intake-group{ border-top:1px solid rgba(20,23,25,.07); padding-top:20px; margin-top:0; }
+.kiosk .intake-group--optional{ background:color-mix(in srgb, var(--surface) 70%, var(--surface-canvas)); box-shadow:none; }
+.kiosk .intake-group .form-grid{ gap:0 20px; }
+/* A card's first question is its heading. */
+.kiosk .medical-form .intake-group > .intake-block > .field-label,
+.kiosk .medical-form .intake-group > .intake-block > .field:not(.choice-field) > .field-label,
+.kiosk .medical-form .intake-group > .form-grid > .span-2 > .field > .field-label,
+.kiosk .medical-form .intake-group > .form-grid > .field > .field-label{
+  font-size:var(--fs-h3); font-weight:var(--fw-bold);
+}
+.kiosk .req{ white-space:nowrap; }
+/* "Services needed today": a label and a row of chips, spaced like a field. */
+.kiosk .demographics-form .span-2 > .field-label{ display:block; margin-bottom:7px; }
+.kiosk .demographics-form .span-2 > .chip-row{ margin-bottom:var(--space-4); }
+.kiosk .medical-form .tri-grid{ gap:0 28px; }
+
+/* The dental questions as a list: each question on its line, Yes / No at the end. */
+.kiosk .intake-qlist{ gap:0 28px; }
+.kiosk .intake-qlist .field{
+  flex-direction:row; align-items:center; justify-content:space-between; gap:12px;
+  margin:0; padding:10px 0; border-bottom:var(--divider);
+}
+.kiosk .intake-qlist .field > .field-label{ flex:1 1 auto; min-width:0; font-size:var(--fs-base); font-weight:var(--fw-medium); }
+.kiosk .intake-qlist .field > .choice-row{ flex:none; flex-wrap:nowrap; }
+.kiosk .intake-qlist .span-2 > .field{ padding-top:0; }
+.kiosk .intake-qlist .span-2 > .field > .field-label{ font-size:var(--fs-h3); font-weight:var(--fw-bold); }
+.kiosk .intake-qlist .span-2 > .field > .input{ width:300px; flex:none; }
+/* An unanswered question is marked as a condition row is: a red wash and bar. */
+.kiosk .intake-qlist .field.is-missing{ outline:none; border-radius:0; background:var(--danger-soft); box-shadow:inset 3px 0 0 var(--danger); padding-left:10px; padding-right:6px; }
+.kiosk .intake-qlist > .field:nth-last-child(-n+2){ border-bottom:0; }
+.kiosk .intake-group--qlist{ padding-bottom:10px; }
+.kiosk .dental-form > .visit-scale{ margin-top:16px; }
+
+/* "What do you need today?": four big answers. */
+.visit-ticks{ display:flex; gap:8px; margin-top:10px; }
+.visit-tick{
+  flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px;
+  padding:8px 4px; border:var(--border-line); border-radius:var(--radius-sm); background:var(--surface);
+  cursor:pointer; font:inherit; color:var(--text);
+}
+.visit-tick:hover{ background:var(--surface-hover); }
+.visit-tick:focus-visible{ outline:none; box-shadow:var(--focus-ring); }
+.visit-tick-n{ font-size:var(--fs-h3); font-weight:var(--fw-bold); }
+.visit-tick-label{ font-size:var(--fs-2xs); text-align:center; line-height:1.15; }
+.visit-tick.is-on{ border-color:var(--accent); background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent); }
+.kiosk .visit-scale{ padding:20px 24px; border-radius:var(--radius-md); margin-top:0; }
+.kiosk .visit-scale > .field-label{ font-size:var(--fs-h3); font-weight:var(--fw-bold); }
+.kiosk .visit-ticks{ gap:10px; margin-top:14px; }
+.kiosk .visit-tick{ min-height:84px; padding:12px 8px; border-radius:var(--radius-md); border-color:var(--border-strong); }
+.kiosk .visit-tick-n{ font-size:22px; }
+.kiosk .visit-tick-label{ font-size:var(--fs-sm); font-weight:var(--fw-medium); }
+.kiosk .visit-tick.is-on{ border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); background:var(--cyan-soft); }
+.kiosk-health-later{
+  display:flex; align-items:flex-start; gap:10px; margin:16px 0 0; padding:14px 16px;
+  border-radius:var(--radius-md); background:var(--surface); border:1px solid var(--border); font-size:var(--fs-base); color:var(--text);
+}
+.kiosk-health-later .icon{ flex:none; color:var(--cyan-deep); margin-top:1px; }
+
+/* ---- The consents: read, answer, agree and sign ---- */
+.kiosk .consent-screen{ max-width:none; }
+.kiosk-part{ margin:0 0 26px; }
+.kiosk-part:last-child{ margin-bottom:0; }
+.kiosk-part-title{
+  display:flex; align-items:center; gap:8px; margin:0 0 12px;
+  font-size:var(--fs-xs); font-weight:var(--fw-bold); letter-spacing:var(--tracking-eyebrow);
+  text-transform:uppercase; color:var(--text-muted);
+}
+.kiosk-part-title .icon{ color:var(--cyan-deep); }
+.kiosk-part > .consent-block:last-child, .kiosk-part > div > .consent-block:last-child{ margin-bottom:0; }
+.kiosk-part > .banner:last-child{ margin-bottom:0; }
+.kiosk .consent-list{ font-size:var(--fs-base); line-height:1.6; }
+.kiosk .deemed-field{ margin:0; }
+.kiosk .agree-row{ margin:0 0 18px; padding:16px 18px; font-size:16px; }
+.kiosk .consent-screen .sigpad-canvas{ height:190px; }
+
+/* ---- Review: a card per step, each with a way back to it ---- */
+.kiosk .review{ max-width:none; }
+.kiosk .review > h3{ display:none; } /* the step's own heading says it */
+.kiosk .review > p.muted{ margin:-8px 0 18px; font-size:var(--fs-base); }
+.kiosk .review-card{ margin:0 0 14px; padding:6px 22px 4px; box-shadow:var(--shadow-sm); }
+.review-card-head{
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding:12px 0 10px; border-bottom:1px solid var(--border);
+}
+.review-card-title{
+  margin:0; font-size:var(--fs-xs); font-weight:var(--fw-bold); letter-spacing:var(--tracking-eyebrow);
+  text-transform:uppercase; color:var(--text-muted);
+}
+.kiosk .review-change{ height:36px; padding:0 14px; font-size:var(--fs-sm); }
+.kiosk .review-row{ padding:11px 0; font-size:var(--fs-base); }
+
+/* ---- The front desk's Arrivals (views/arrivals.js) ---- */
+.arrivals-find{
+  display:grid; grid-template-columns:minmax(300px, 420px) minmax(0, 1fr); gap:var(--space-4);
+  align-items:end; margin-bottom:var(--space-4);
+}
+.arrivals-find .scan-box{ max-width:none; min-height:56px; }
+.arrivals-find .arrival-search{ margin:0; padding:12px 16px; }
+.arrivals-find .arrival-search .input{ max-width:none; }
+.arrivals-section{ padding:20px 22px; }
+.arrivals-section .section-title-row{ margin:0 0 2px; justify-content:flex-start; gap:10px; }
+.arrivals-section .section-title{
+  font-size:var(--fs-h3); font-weight:var(--fw-bold); text-transform:none; letter-spacing:normal; color:var(--text-strong);
+}
+.arrivals-section .crm-col-count{ margin-left:0; }
+.arrivals-section--waiting{ border-left:3px solid var(--cyan); }
+.arrivals-section--waiting .crm-col-count{ background:var(--cyan-soft); color:var(--cyan-deep); }
+.arrivals-section--here{ background:color-mix(in srgb, var(--surface) 70%, var(--surface-canvas)); }
+.arrivals-section .arrival-row{ padding:14px 16px; }
+.arrivals-section .arrival-who strong{ font-size:var(--fs-base); color:var(--text-strong); }
+/* Name and details on top, the tags and View / edit on one line under them. */
+.arrivals-section .arrival-who{ flex:1 1 240px; flex-direction:row; flex-wrap:wrap; align-items:center; column-gap:8px; row-gap:4px; }
+.arrivals-section .arrival-actions, .arrivals-section .arrival-done{ flex:0 0 auto; }
+.arrivals-section .arrival-who > strong, .arrivals-section .arrival-who > .subtle{ flex-basis:100%; }
+.arrivals-section .arrival-tags{ margin-top:0; }
+.arrivals-section .arrival-info{ height:26px; padding:0 10px; }
+.arrivals-section .arrival-actions{ align-items:flex-end; }
+@media (max-width: 1000px){
+  .arrivals-find{ grid-template-columns:1fr; }
+}
+
+@media (max-width: 760px){
+  .kiosk .kiosk-logo{ display:none; }
+  .kiosk-body-inner{ padding:20px 16px 32px; }
+  .kiosk-nav-next{ display:none; }
+  .kiosk .kiosk-nav{ grid-template-columns:1fr 1fr; }
+  .kiosk .form-grid, .kiosk .intake-qlist{ grid-template-columns:1fr; }
+}
 /* === end station: check-in === */

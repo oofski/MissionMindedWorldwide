@@ -67,6 +67,38 @@ export function renderKiosk(ctx) {
   // Localised string helper: pick the current language, fall back to English.
   const L = (map) => map[getLang()] || map.en;
 
+  // v0.0.27: each step's name, for the step bar across the top as well as its
+  // own heading — the titles the steps always had.
+  const VISIT_TITLE = { en: 'Your visit today', es: 'Su visita de hoy', ru: 'Ваш визит сегодня' };
+  function titleOf(fn) {
+    if (fn === stepDemographics) return t('intake.s_demographics');
+    if (fn === stepMedical) return t('intake.s_medical');
+    if (fn === stepDental) return t('intake.s_dental');
+    if (fn === stepVisit) return L(VISIT_TITLE);
+    if (fn === stepGeneralConsent) return t('intake.s_consent');
+    if (fn === stepSurgeryConsent) return t('intake.s_surgery');
+    return t('intake.s_review');
+  }
+  // One line under a step's heading saying what it is about.
+  const MARKED = {
+    en: 'Questions marked * must be answered.',
+    es: 'Las preguntas marcadas con * son obligatorias.',
+    ru: 'Вопросы со знаком * обязательны.',
+  };
+  const lead = (map) => `${L(map)} ${L(MARKED)}`;
+  // The consent pages in three parts: read it, answer, agree and sign.
+  const PART = {
+    read: { en: 'Please read', es: 'Por favor, lea', ru: 'Пожалуйста, прочитайте' },
+    answer: { en: 'Your answer', es: 'Su respuesta', ru: 'Ваш ответ' },
+    sign: { en: 'Agree and sign', es: 'Acepte y firme', ru: 'Подтвердите и подпишите' },
+  };
+  function part(title, ic, kids) {
+    return el('section', { class: 'kiosk-part' }, [
+      el('h2', { class: 'kiosk-part-title' }, [icon(ic, { size: 16 }), title]),
+      ...kids.filter(Boolean),
+    ]);
+  }
+
   // Pre-start language gate: the patient picks a language BEFORE any form chrome
   // renders, so the whole wizard appears in their language (no English flash).
   function renderGate() {
@@ -154,26 +186,78 @@ export function renderKiosk(ctx) {
     const total = steps.length;
     clear(root);
 
-    const progress = el('div', { class: 'kiosk-progress' },
-      steps.map((_, i) => el('span', { class: 'kp-dot' + (i === idx ? ' kp-dot--on' : i < idx ? ' kp-dot--done' : '') }))
-    );
+    // v0.0.27: the steps by name across the top — "About You · Your visit
+    // today · Consent · Review & Submit" — where four bare dashes used to be,
+    // each ticked off once done. A step already done is a way back to it,
+    // exactly as Back is (nothing is checked going back, and every answer
+    // stays), so a patient on Review can go straight to the one to change.
+    const stepper = el('ol', { class: 'kiosk-steps', 'aria-label': L({ en: 'Check-in steps', es: 'Pasos del registro', ru: 'Шаги регистрации' }) },
+      steps.map((fn, i) => {
+        const state = i < idx ? 'done' : (i === idx ? 'current' : 'todo');
+        const kids = [
+          el('span', { class: 'kiosk-steps-n', 'aria-hidden': 'true' }, [i < idx ? icon('check', { size: 14, stroke: 2.4 }) : String(i + 1)]),
+          el('span', { class: 'kiosk-steps-label' }, [titleOf(fn)]),
+        ];
+        return el('li', { class: `kiosk-steps-item is-${state}`, 'aria-current': i === idx ? 'step' : null }, [
+          i < idx
+            ? el('button', { type: 'button', class: 'kiosk-steps-btn', title: titleOf(fn), onClick: () => go(i) }, kids)
+            : el('span', { class: 'kiosk-steps-btn' }, kids),
+        ]);
+      }));
 
     const header = el('div', { class: 'kiosk-header' }, [
       el('img', { class: 'kiosk-logo', src: '../../assets/mmw-logo.png', alt: 'Mission Minded Free Clinics' }),
-      el('div', { class: 'kiosk-step-label' }, [`${t('intake.step')} ${idx + 1} ${t('intake.of')} ${total} · ${step.title}`]),
-      el('button', { class: 'btn btn--ghost btn--sm btn--icon kiosk-exit', onClick: backTo }, [icon('x', { size: 16 })]),
+      stepper,
+      el('button', { class: 'btn btn--ghost btn--sm btn--icon kiosk-exit', onClick: backTo, 'aria-label': t('common.cancel') }, [icon('x', { size: 16 })]),
     ]);
 
-    const body = el('div', { class: 'kiosk-body' }, [step.node]);
+    // The step's own heading — "Step 1 of 4 · About You", as it always read —
+    // and a line saying what the step is about.
+    const intro = el('div', { class: 'kiosk-intro' }, [
+      el('h1', { class: 'kiosk-step-label' }, [
+        el('span', { class: 'kiosk-step-count' }, [`${t('intake.step')} ${idx + 1} ${t('intake.of')} ${total}`]),
+        el('span', { class: 'kiosk-step-sep', 'aria-hidden': 'true' }, [' · ']),
+        el('span', { class: 'kiosk-step-title' }, [step.title]),
+      ]),
+      step.hint ? el('p', { class: 'kiosk-step-hint' }, [step.hint]) : null,
+    ]);
+    const body = el('div', { class: 'kiosk-body' }, [el('div', { class: 'kiosk-body-inner' }, [intro, step.node])]);
 
+    // Back and Next at the foot, as before, with the name of the next step
+    // between them so where Next goes is never a surprise.
     const nav = el('div', { class: 'kiosk-nav' }, [
       idx > 0 ? el('button', { class: 'btn btn--ghost btn--lg', onClick: () => go(idx - 1) }, [icon('back', { size: 18 }), t('common.back')]) : el('span'),
+      idx < total - 1
+        ? el('span', { class: 'kiosk-nav-next' }, [
+          L({ en: 'Up next', es: 'A continuación', ru: 'Следующий шаг' }) + ': ',
+          el('strong', {}, [titleOf(steps[idx + 1])]),
+        ])
+        : el('span'),
       idx < total - 1
         ? el('button', { class: 'btn btn--primary btn--lg', onClick: () => go(idx + 1) }, [t('common.next'), icon('chevron', { size: 18 })])
         : el('button', { class: 'btn btn--primary btn--lg', onClick: submit }, [icon('check', { size: 18 }), t('common.submit')]),
     ]);
 
-    root.append(progress, header, body, nav);
+    root.append(header, body, nav);
+    fitSteps();
+  }
+
+  // Every step's name fits across the top of a laptop screen — but six steps
+  // in a longer language may not, and then only the step on screen keeps its
+  // name (the others keep their number or tick, and their name as a tooltip)
+  // rather than every name being cut short.
+  function fitSteps() {
+    const later = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 0);
+    later(() => {
+      const ol = root.querySelector('.kiosk-steps');
+      if (!ol || !ol.isConnected) return;
+      ol.classList.remove('is-compact');
+      if (ol.scrollWidth > ol.clientWidth + 1) ol.classList.add('is-compact');
+    });
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    const onResize = () => { if (!root.isConnected) { window.removeEventListener('resize', onResize); return; } fitSteps(); };
+    window.addEventListener('resize', onResize);
   }
 
   /* ---------------- Steps ---------------- */
@@ -187,7 +271,8 @@ export function renderKiosk(ctx) {
       phone: data.phone, email: data.email, demographics: data.demographics,
     }, { cities: eventCityList, defaultState: eventStateCode });
     return {
-      title: t('intake.s_demographics'),
+      title: titleOf(stepDemographics),
+      hint: lead({ en: 'Who you are and how to reach you.', es: 'Quién es usted y cómo comunicarnos con usted.', ru: 'Кто вы и как с вами связаться.' }),
       node: sec.node,
       collect: () => {
         const out = sec.collect();
@@ -206,7 +291,8 @@ export function renderKiosk(ctx) {
     // A2: vitals are no longer collected at check-in — the EMT records them.
     const sec = medicalHistorySection(data.medical_history);
     return {
-      title: t('intake.s_medical'),
+      title: titleOf(stepMedical),
+      hint: lead({ en: 'Your health, your medicines and any allergies.', es: 'Su salud, sus medicamentos y sus alergias.', ru: 'Ваше здоровье, лекарства и аллергии.' }),
       node: sec.node,
       collect: () => {
         const out = sec.collect();
@@ -220,7 +306,8 @@ export function renderKiosk(ctx) {
   function stepDental() {
     const sec = dentalHistorySection(data.dental_history, { includeVisitType: true });
     return {
-      title: t('intake.s_dental'),
+      title: titleOf(stepDental),
+      hint: lead({ en: 'Your teeth, and what you need today.', es: 'Sus dientes y lo que necesita hoy.', ru: 'Ваши зубы и что вам нужно сегодня.' }),
       node: sec.node,
       collect: () => {
         const out = sec.collect();
@@ -235,10 +322,10 @@ export function renderKiosk(ctx) {
   function stepVisit() {
     const sec = visitTypeSection(data.dental_history);
     return {
-      title: L({ en: 'Your visit today', es: 'Su visita de hoy', ru: 'Ваш визит сегодня' }),
-      node: el('div', {}, [
+      title: titleOf(stepVisit),
+      node: el('div', { class: 'kiosk-visit' }, [
         sec.node,
-        el('p', { class: 'muted kiosk-health-later', style: 'margin-top:var(--space-4)' }, [L({
+        el('p', { class: 'muted kiosk-health-later' }, [icon('info', { size: 18 }), L({
           en: 'A nurse will ask you about your health and your teeth at the next station.',
           es: 'Una enfermera le hará preguntas sobre su salud y sus dientes en la siguiente estación.',
           ru: 'Медсестра задаст вам вопросы о здоровье и зубах на следующем этапе.',
@@ -331,20 +418,30 @@ export function renderKiosk(ctx) {
     ]);
 
     const agreeRow = el('label', { class: 'agree-row' }, [agree, el('span', {}, [t('consent.agree')])]);
+    // v0.0.27: the same pieces in the same order, in three parts — read it,
+    // answer the question it asks, agree and sign — so the long page says
+    // what is still to do.
     const node = el('div', { class: 'consent-screen' }, [
       minor ? el('div', { class: 'minor-banner' }, [icon('alert', { size: 16 }), ' ' + t('intake.minorNotice')]) : null,
-      sections,
-      deemedField,
-      agreeRow,
-      el('div', { class: 'form-grid' }, [signer.node, rel.node]),
-      sigPad.node,
-      el('p', { class: 'field-hint' }, [sigHelp]),
+      part(L(PART.read), 'eye', [sections]),
+      part(L(PART.answer), 'checkCircle', [deemedField]),
+      part(L(PART.sign), 'pen', [
+        agreeRow,
+        el('div', { class: 'form-grid' }, [signer.node, rel.node]),
+        sigPad.node,
+        el('p', { class: 'field-hint' }, [sigHelp]),
+      ]),
     ]);
     clearMarksOnAnswer(node);
     sigPad.node.addEventListener('pointerup', () => sigPad.node.classList.remove('is-missing'));
 
     return {
-      title: t('intake.s_consent'),
+      title: titleOf(stepGeneralConsent),
+      hint: L({
+        en: 'Read the consent, answer its question, then agree and sign.',
+        es: 'Lea el consentimiento, responda su pregunta y luego acepte y firme.',
+        ru: 'Прочитайте согласие, ответьте на вопрос, затем подтвердите и подпишите.',
+      }),
       node,
       stash: () => { drafts.general = { agree: agree.checked, deemed, signer: signer.get(), rel: rel.get(), sig: sigPad.snapshot() }; },
       collect: () => {
@@ -406,18 +503,28 @@ export function renderKiosk(ctx) {
         es: 'Eligió una extracción, así que hay un consentimiento más que leer y firmar: el de Cirugía Oral.',
         ru: 'Вы выбрали удаление, поэтому нужно прочитать и подписать ещё одно согласие — на хирургическое вмешательство.',
       })]),
-      ...surgerySections,
-      el('div', { class: 'banner banner--info' }, [icon('flag', { size: 16 }), ' ' + toothNote]),
-      agreeRow,
-      signer.node,
-      sigPad.node,
-      el('p', { class: 'field-hint' }, [sigHelp]),
+      // v0.0.27: in two parts, as the general consent is in three.
+      part(L(PART.read), 'eye', [
+        ...surgerySections,
+        el('div', { class: 'banner banner--info' }, [icon('flag', { size: 16 }), ' ' + toothNote]),
+      ]),
+      part(L(PART.sign), 'pen', [
+        agreeRow,
+        signer.node,
+        sigPad.node,
+        el('p', { class: 'field-hint' }, [sigHelp]),
+      ]),
     ]);
     clearMarksOnAnswer(node);
     sigPad.node.addEventListener('pointerup', () => sigPad.node.classList.remove('is-missing'));
 
     return {
-      title: t('intake.s_surgery'),
+      title: titleOf(stepSurgeryConsent),
+      hint: L({
+        en: 'Read the Oral Surgery consent, then agree and sign.',
+        es: 'Lea el consentimiento de Cirugía Oral y luego acepte y firme.',
+        ru: 'Прочитайте согласие на операцию, затем подтвердите и подпишите.',
+      }),
       node,
       stash: () => { drafts.oral_surgery = { agree: agree.checked, signer: signer.get(), sig: sigPad.snapshot() }; },
       collect: () => {
@@ -455,26 +562,40 @@ export function renderKiosk(ctx) {
     const row = (label, val) => el('div', { class: 'review-row' }, [
       el('span', { class: 'review-label' }, [label]), el('span', { class: 'review-val' }, [val || '—']),
     ]);
+    // v0.0.27: the same rows in the same order, in a card per step, each with
+    // a way back to the step that asked them (as the step bar and Back are).
+    const card = (title, stepFn, rows) => el('section', { class: 'review-card' }, [
+      el('div', { class: 'review-card-head' }, [
+        el('h4', { class: 'review-card-title' }, [title]),
+        stepFn && steps.includes(stepFn)
+          ? el('button', { type: 'button', class: 'btn btn--ghost btn--sm review-change', onClick: () => go(steps.indexOf(stepFn)) },
+            [icon('pen', { size: 14 }), L({ en: 'Change', es: 'Cambiar', ru: 'Изменить' })])
+          : null,
+      ]),
+      ...rows.filter(Boolean),
+    ]);
     const node = el('div', { class: 'review' }, [
       el('h3', {}, [t('intake.reviewTitle')]),
       el('p', { class: 'muted' }, [t('intake.reviewHint')]),
-      el('div', { class: 'review-card' }, [
+      card(t('intake.s_demographics'), stepDemographics, [
         row(t('intake.firstName') + ' / ' + t('intake.lastName'), `${data.first_name} ${data.last_name}`),
         row(t('intake.dob'), data.dob),
         row(t('intake.phone'), data.phone),
         row(t('intake.city'), [data.demographics.city, data.demographics.state].filter(Boolean).join(', ')),
-        ...(healthAtVitals ? [
-          row(L({ en: 'Health questions', es: 'Preguntas de salud', ru: 'Вопросы о здоровье' }),
-            L({ en: 'A nurse asks them at the next station', es: 'Una enfermera se las hará en la siguiente estación', ru: 'Их задаст медсестра на следующем этапе' })),
-        ] : [
-          row(t('intake.allergiesTitle'), allergyText),
-          row(t('intake.conditionsTitle'), md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? t('common.none') : '')),
-          md.unsure.length ? row(t('intake.unsure'), md.unsure.map((c) => c.label).join(', ')) : null,
-          row(t('intake.medsTitle'), md.medsNone ? t('intake.noMeds') : md.meds.map((x) => medLabel.get(x.key) || x.name).join(', ')),
-          row(t('intake.majorSurgery'), md.surgery === 'yes' && md.surgerySites.length
-            ? `${answerLabel('yes')} — ${md.surgerySites.join(', ')}` : answerLabel(md.surgery)),
-          row(t('intake.tobacco'), answerLabel(md.smoke)),
-        ]),
+      ]),
+      card(healthAtVitals ? L({ en: 'Your health', es: 'Su salud', ru: 'Ваше здоровье' }) : t('intake.s_medical'), healthAtVitals ? null : stepMedical, healthAtVitals ? [
+        row(L({ en: 'Health questions', es: 'Preguntas de salud', ru: 'Вопросы о здоровье' }),
+          L({ en: 'A nurse asks them at the next station', es: 'Una enfermera se las hará en la siguiente estación', ru: 'Их задаст медсестра на следующем этапе' })),
+      ] : [
+        row(t('intake.allergiesTitle'), allergyText),
+        row(t('intake.conditionsTitle'), md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? t('common.none') : '')),
+        md.unsure.length ? row(t('intake.unsure'), md.unsure.map((c) => c.label).join(', ')) : null,
+        row(t('intake.medsTitle'), md.medsNone ? t('intake.noMeds') : md.meds.map((x) => medLabel.get(x.key) || x.name).join(', ')),
+        row(t('intake.majorSurgery'), md.surgery === 'yes' && md.surgerySites.length
+          ? `${answerLabel('yes')} — ${md.surgerySites.join(', ')}` : answerLabel(md.surgery)),
+        row(t('intake.tobacco'), answerLabel(md.smoke)),
+      ]),
+      card(L(VISIT_TITLE), healthAtVitals ? stepVisit : stepDental, [
         row(L({ en: 'What you need today', es: 'Qué necesita hoy', ru: 'Что вам нужно сегодня' }), visitTypeLabel(dh.visit_type)),
         healthAtVitals ? null : row(t('intake.priorDentist'), priorDentistLabel(dh.prior_dentist)),
         row(
@@ -483,12 +604,14 @@ export function renderKiosk(ctx) {
             : routeForVisitType(dh.visit_type) === 'dentist' ? L({ en: 'Dentist', es: 'Dentista', ru: 'Стоматолог' })
             : ''
         ),
+      ]),
+      card(t('intake.s_consent'), stepGeneralConsent, [
         row(t('intake.s_consent'), data.consents.map((c) => (c.type === 'general'
           ? L({ en: 'General — signed', es: 'General — firmado', ru: 'Общее — подписано' })
           : L({ en: 'Oral Surgery — signed', es: 'Cirugía oral — firmado', ru: 'Операция — подписано' }))).join(' · ')),
       ]),
     ]);
-    return { title: t('intake.s_review'), node, collect: () => true };
+    return { title: titleOf(stepReview), node, collect: () => true };
   }
 
   /* ---------------- helpers ---------------- */

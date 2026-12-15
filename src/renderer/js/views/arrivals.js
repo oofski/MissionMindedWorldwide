@@ -236,7 +236,9 @@ export function renderArrivals(ctx) {
       : (confirmed
         ? `No ${who} patients confirmed yet.`
         : `No ${who} patients waiting — everyone here has been confirmed.`));
-    const section = (title, note, list, confirmed) => el('div', { class: 'card' }, [
+    // v0.0.27: the two lists as two cards, the one to work down first and
+    // marked as such; the count sits with its title.
+    const section = (title, note, list, confirmed) => el('div', { class: `card arrivals-section arrivals-section--${confirmed ? 'here' : 'waiting'}` }, [
       el('div', { class: 'section-title-row' }, [
         el('h2', { class: 'section-title' }, [title]),
         el('span', { class: 'crm-col-count' }, [String(list.length)]),
@@ -246,6 +248,23 @@ export function renderArrivals(ctx) {
         ? el('div', { class: 'arrival-list' }, list.map((p) => row(p, confirmed)))
         : el('p', { class: 'muted', style: 'margin:0' }, [emptyText(confirmed)]),
     ]);
+
+    function searchCard() {
+      return el('div', { class: 'card arrival-search' }, [
+        el('label', { class: 'field', style: 'margin:0' }, [
+          el('span', { class: 'field-label' }, ['Find a patient']),
+          search,
+        ]),
+        query
+          ? el('p', { class: 'muted small', style: 'margin:var(--space-2) 0 0' }, [
+            `Showing ${waiting.length + here.length} of ${allWaiting.length + allHere.length}`,
+            hiddenBySearch ? ` · ${hiddenBySearch} hidden by the search` : '',
+            ' · ',
+            el('a', { href: '#', onClick: (e) => { e.preventDefault(); query = ''; search.value = ''; paint(); search.focus(); } }, ['Clear']),
+          ])
+          : null,
+      ]);
+    }
 
     // Keep the caret where the user left it — paint() runs on every keystroke.
     const hadFocus = document.activeElement === search;
@@ -270,7 +289,13 @@ export function renderArrivals(ctx) {
         ]),
       ]),
       regClosedBanner(event, { onChanged: load }),
-      el('div', { style: 'margin-bottom:var(--space-4)' }, [scan]),
+      // v0.0.27: the two ways to find someone side by side — a band scanned
+      // (or a name typed) into the scan box, or a search of the list — then
+      // which list, then the list.
+      el('div', { class: 'arrivals-find' }, [
+        el('div', { class: 'arrivals-find-scan' }, [scan]),
+        searchCard(),
+      ]),
       el('div', { class: 'arrival-tabs' }, [
         ['prereg', 'Pre-registered online', 'People who filled the form in before they came'],
         ['walkin', 'Checked in here (kiosk or desk)', 'People who checked in at the clinic today — at the kiosk or with the front desk'],
@@ -282,21 +307,6 @@ export function renderArrivals(ctx) {
         el('span', { class: 'arrival-tab-label' }, [label]),
         el('span', { class: 'crm-col-count' }, [String(tabCounts[key])]),
       ]))),
-
-      el('div', { class: 'card arrival-search' }, [
-        el('label', { class: 'field', style: 'margin:0' }, [
-          el('span', { class: 'field-label' }, ['Find a patient']),
-          search,
-        ]),
-        query
-          ? el('p', { class: 'muted small', style: 'margin:var(--space-2) 0 0' }, [
-            `Showing ${waiting.length + here.length} of ${allWaiting.length + allHere.length}`,
-            hiddenBySearch ? ` · ${hiddenBySearch} hidden by the search` : '',
-            ' · ',
-            el('a', { href: '#', onClick: (e) => { e.preventDefault(); query = ''; search.value = ''; paint(); search.focus(); } }, ['Clear']),
-          ])
-          : null,
-      ]),
       section('Waiting to be confirmed', 'Tap “They’re here” when the patient is in front of you. We check their consents and their station at the same time.', waiting, false),
       section('Confirmed here', 'These patients are present and waiting for vitals.', here, true),
     );

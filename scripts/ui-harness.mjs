@@ -13270,6 +13270,72 @@ process.stdin.on('end',()=>{try{hub.shutdown();}catch(_){}process.exit(0);});
           'v0.0.19 kiosk: changed back to a cleaning, the patient submits with the general consent they signed once, and no surgery consent');
       }
 
+      // ---- 5b. v0.0.27: the steps by name, About You in groups, and a step
+      // already done (or a review card's Change) is a way back that keeps every answer ----
+      currentUser = null; store19.setUser(null);
+      {
+        const k = (await import('../src/renderer/js/views/kiosk.js')).renderKiosk({ navigate: () => {} });
+        document.body.append(k); await settle19(4);
+        Array.from(k.querySelectorAll('.lang-card')).find((c) => /English/.test(c.textContent)).click(); await settle19(4);
+        const T = i18n19.t;
+        const body = () => k.querySelector('.kiosk-body');
+        const put = (label, v) => answer(fieldByLabel(body(), label), v);
+        const next = async () => { clickText(T('common.next'), k); await settle19(3); };
+        const stepLabel = () => k.querySelector('.kiosk-step-label').textContent;
+        const names = () => $all('.kiosk-steps-label', k).map((x) => x.textContent);
+        const bar = names();
+        const barOk = JSON.stringify(bar) === JSON.stringify(['s_demographics', 's_medical', 's_dental', 's_consent', 's_review'].map((x) => T('intake.' + x)))
+          && k.querySelector('.kiosk-steps-item.is-current').textContent.includes(T('intake.s_demographics')) && !k.querySelector('.kiosk-steps button');
+        const groups = $all('.intake-group', body());
+        const groupTitles = groups.map((g) => (g.querySelector('.intake-group-title') || {}).textContent || '');
+        const firstGroup = $all('.field > .field-label', groups[0]).map((x) => x.textContent.replace(/\s*\*\s*$/, ''));
+        const optional = groups[groups.length - 1];
+        const groupsOk = groups.length === 6 && /^Emergency contact/.test(groupTitles[3]) && /Optional$/.test(groupTitles[5])
+          && JSON.stringify(firstGroup) === JSON.stringify(['intake.firstName', 'intake.lastName', 'intake.dob', 'intake.gender'].map((x) => T(x)))
+          && !optional.querySelector('.req') && !!fieldByLabel(optional, T('intake.marital')) && !!fieldByLabel(optional, T('intake.referral'));
+        put(T('intake.firstName'), 'Gina'); put(T('intake.lastName'), 'Stepbar'); put(T('intake.dob'), '1980-01-01');
+        put(T('intake.gender'), 'female'); put(T('intake.phone'), '5035550127');
+        const cs = fieldByLabel(body(), T('intake.city')).querySelector('select');
+        put(T('intake.city'), cs ? cs.options[1].value : 'Sandy');
+        put(T('intake.state'), 'OR'); put(T('intake.emergencyName'), 'Ana'); put(T('intake.emergencyPhone'), '5035550124');
+        const upNext = (k.querySelector('.kiosk-nav-next') || {}).textContent || '';
+        await next();
+        put(T('intake.underTreatment'), 'no'); btn19(k, /^I have none of these/).click();
+        k.querySelector('.chip-select[data-key="none"]').click();
+        put(T('intake.majorSurgery'), 'no'); put(T('intake.tobacco'), 'no'); put(T('intake.allergyQuestion'), 'nkda');
+        await next();
+        setInput(k.querySelector('.kiosk-body select'), 'never');
+        k.querySelectorAll('.kiosk-body .choice-row').forEach((r) => answer(r, 'no'));
+        k.querySelectorAll('.kiosk-body .highlight-field button')[3].click();
+        await next();
+        const ag = k.querySelector('.big-check'); ag.checked = true;
+        k.querySelector('.deemed-field .chip-btn').click();
+        put(T('intake.signerName'), 'Gina Stepbar'); drawSig(k);
+        await next();
+        const onReview = /Step 5 of 5/.test(stepLabel()) && $all('.kiosk-steps-item.is-done button', k).length === 4;
+        // The step bar's "About You", from Review: back there, the answers as given.
+        $all('.kiosk-steps-item.is-done button', k)[0].click(); await settle19(3);
+        const backAbout = /Step 1 of 5/.test(stepLabel()) && answered(fieldByLabel(body(), T('intake.phone'))) === '5035550127'
+          && answered(fieldByLabel(body(), T('intake.lastName'))) === 'Stepbar';
+        // And forward again, Next by Next, to Review — the consent still signed.
+        await next(); await next(); await next(); await next();
+        const reviewAgain = /Step 5 of 5/.test(stepLabel());
+        // A review card's Change goes to the step that asked it.
+        const medCard = $all('.review-card', k).find((c) => c.textContent.includes(T('intake.s_medical')));
+        btn19(medCard, /Change$/).click(); await settle19(3);
+        const onMedical = /Step 2 of 5/.test(stepLabel()) && answered(fieldByLabel(body(), T('intake.tobacco'))) === 'no';
+        await next(); await next(); await next();
+        $all('.kiosk-nav button', k).pop().click(); await settle19(8);
+        k.remove(); i18n19.setLang('en');
+        const sp = db.listPatients({ eventId: 'all' }).filter((x) => x.last_name === 'Stepbar');
+        const spFull = sp.length === 1 ? db.getPatient(sp[0].id) : null;
+        log(barOk && groupsOk && /^Up next: Medical History$/.test(upNext.trim()),
+          'v0.0.27 kiosk: the steps are named across the top, and About You comes in six groups — name, birthday and gender first, the optional questions last with nothing required in them');
+        log(onReview && backAbout && reviewAgain && onMedical && !!spFull && spFull.phone === '5035550127' && spFull.medical_history.tobacco === 'no'
+          && (spFull.consents || []).length === 1 && spFull.consents[0].signer_name === 'Gina Stepbar',
+          'v0.0.27 kiosk: a step already done (in the step bar, or a review card\'s Change) goes back to it with every answer kept, and the check-in submits once, signed');
+      }
+
       // ---- 6. Vitals refuse impossible numbers ----
       const VR = await import('../src/renderer/js/vitalsRange.js');
       log(JSON.stringify(VR.VITAL_LIMITS) === JSON.stringify(db.VITAL_LIMITS),
