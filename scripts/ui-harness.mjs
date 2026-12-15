@@ -10408,6 +10408,62 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
       'check-out: confirming dismisses the patient, printed or not');
     coQ.remove();
     window.api.pdfPrint = origPrint;
+
+    // v0.0.27: the check-out record as a walk-through — Review the visit, Exit
+    // survey, After-care, Check out — with "Verify & dismiss patient" in the
+    // bar at the foot of the screen, waiting for the survey (or its decline)
+    // exactly as before.
+    const pSt = newPt('Stella', 'Steps', 'en');
+    db.saveTreatment(currentUser, pSt.id, { extractions: [{ tooth: '19', types: ['simple'] }], provider_name: 'Dr. T' }, 'complete');
+    const coStep = async () => {
+      const v = (await import('../src/renderer/js/views/checkout.js')).renderCheckout(ctxA, { id: pSt.id });
+      document.body.append(v);
+      for (let i = 0; i < 10; i++) await tick();
+      return v;
+    };
+    let coSt = await coStep();
+    const phaseHolding = (v, node) => { const ph = node && node.closest('.chart-phase'); return ph ? ph.dataset.phase : null; };
+    const btnSt = (v, re) => Array.from(v.querySelectorAll('button')).find((b) => re.test(b.textContent));
+    const cardSt = (v, re) => Array.from(v.querySelectorAll('.card')).find((c) => re.test((c.querySelector('.card-title') || {}).textContent || ''));
+    log(same(Array.from(coSt.querySelectorAll('.chart-stepnav-label')).map((x) => x.textContent), ['Review', 'Exit survey', 'After-care', 'Check out'])
+      && same(Array.from(coSt.querySelectorAll('.chart-phase')).map((x) => x.dataset.phase), ['review', 'survey', 'aftercare', 'checkout']),
+      'v0.0.27 check-out: the record is laid out as four steps — Review the visit, Exit survey, After-care, Check out');
+    const infoSt = coSt.querySelector('details.patient-info');
+    log(phaseHolding(coSt, cardSt(coSt, /^Visit review/)) === 'review' && phaseHolding(coSt, infoSt) === 'review' && !infoSt.open
+      && phaseHolding(coSt, btnSt(coSt, /^Exit survey — hand the tablet to the patient$/)) === 'survey'
+      && phaseHolding(coSt, coSt.querySelector('.aftercare-chips')) === 'aftercare' && phaseHolding(coSt, btnSt(coSt, /^Print after-care$/)) === 'aftercare'
+      && phaseHolding(coSt, btnSt(coSt, /^Visit summary/)) === 'aftercare' && /Before dismissing \(optional\)/.test(coSt.textContent)
+      && !cardSt(coSt, /^Actions$/),
+      'v0.0.27 check-out: the visit review and the folded patient information, the survey, and the after-care and summary each sit in their own step');
+    const barSt = coSt.querySelector('.chart-actions-bar');
+    const dismissSt = Array.from(coSt.querySelectorAll('button')).filter((b) => /^Verify & dismiss patient$/.test(b.textContent));
+    log(dismissSt.length === 1 && !!barSt && barSt.contains(dismissSt[0]) && dismissSt[0].disabled
+      && /Take the exit survey first — the patient may decline it\./.test(barSt.textContent)
+      && !coSt.querySelector('.chart-stepnav-link[data-phase="survey"]').classList.contains('is-done'),
+      'v0.0.27 check-out: "Verify & dismiss patient" is in the bar at the foot, held until the survey — and the bar says why');
+    coSt.remove();
+    db.saveExitSurvey(currentUser, pSt.id, { stage: 'exit', declined: true });
+    coSt = await coStep();
+    const barSt2 = coSt.querySelector('.chart-actions-bar');
+    const goSt = btnSt(barSt2, /^Verify & dismiss patient$/);
+    log(!!goSt && !goSt.disabled && !/Take the exit survey first/.test(barSt2.textContent)
+      && coSt.querySelector('.chart-stepnav-link[data-phase="survey"]').classList.contains('is-done')
+      && /Patient declined/.test(cardSt(coSt, /^Ready to check out\?/).textContent),
+      'v0.0.27 check-out: once the patient declines, the button is open, the survey step is ticked and the last step says so');
+    goSt.click();
+    for (let i = 0; i < 6; i++) await tick();
+    const cardSt2 = Array.from(document.querySelectorAll('.modal-card')).find((m) => /Dismiss patient\?/.test(m.textContent) && /Stella Steps/.test(m.textContent));
+    const okSt = cardSt2 && Array.from(cardSt2.querySelectorAll('button')).find((b) => /^Verify & dismiss$/.test(b.textContent));
+    if (okSt) okSt.click();
+    for (let i = 0; i < 8; i++) await tick();
+    log(!!okSt && db.getPatient(pSt.id).status === 'dismissed',
+      'v0.0.27 check-out: the bar\'s button asks for the same confirmation and checks the patient out');
+    coSt.remove();
+    coSt = await coStep();
+    log(/^Dismissed by /.test((coSt.querySelector('.chart-actions-bar') || {}).textContent || '') && !btnSt(coSt, /^Verify & dismiss patient$/),
+      'v0.0.27 check-out: a checked-out record says who dismissed them, in the bar, and offers no dismiss button');
+    coSt.remove();
+    $all('.modal-overlay').forEach((o) => o.remove());
     if (evPrev) db.setActiveEvent(currentUser, evPrev);
   }
 

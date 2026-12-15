@@ -211,6 +211,38 @@
 /* === end station: vitals === */
 
 /* === station: check-out === */
+/* The steps' last row of cards sits flush on the phase's own spacing. */
+.co-steps .chart-phase-body > .chart-duo:last-child{ margin-bottom:0; }
+/* 1. Visit review: an administrator's "Lock record" at the card's foot. */
+.co-review-foot{ justify-content:flex-end; margin-top:16px; padding-top:14px; border-top:var(--divider); }
+/* 2. Exit survey: where it stands and its button on one line; the card is
+   marked while the survey is still to be taken. */
+.co-survey-row{ display:flex; align-items:center; gap:16px 28px; flex-wrap:wrap; }
+.co-survey-info{ flex:1 1 340px; min-width:0; display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+.co-survey-info .view-sub{ margin:0; max-width:68ch; line-height:1.5; }
+.co-survey-row > .btn{ flex:none; max-width:100%; white-space:normal; height:auto; min-height:46px; }
+.co-survey--todo{ border-left:3px solid var(--cyan); }
+.survey-anon-note{ display:flex; align-items:flex-start; gap:6px; }
+.survey-anon-note .icon{ flex:none; margin-top:3px; }
+/* 3. After-care: the list, the note, then its buttons on one row. */
+.co-aftercare .aftercare-note:empty{ display:none; }
+.co-aftercare .aftercare-note{ margin:0; line-height:1.5; }
+.co-btn-row{ display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.co-btn-row > .btn{ width:auto; flex:1 1 150px; }
+/* 4. Ready to check out? */
+.co-ready .chart-glance-grid{ gap:10px 22px; align-items:center; }
+.co-ready .chart-glance-grid dt{ padding-top:0; }
+.co-ready-val{ display:inline-flex; align-items:center; gap:8px; }
+.co-ready-val .icon{ flex:none; }
+.co-ready dd:not([class*="tone-"]) .co-ready-val .icon{ color:var(--text-subtle); }
+/* The bar at the foot: why the button is waiting, on its left. */
+.co-actions-bar{ min-height:64px; }
+.co-actions-bar .co-bar-why{ margin:0 auto 0 0; display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 260px; color:var(--text-muted); }
+.co-actions-bar .co-bar-why .icon{ flex:none; color:var(--warning); }
+.co-actions-bar > .btn{ min-height:42px; padding:0 22px; }
+@media (max-width: 900px){
+  .co-survey-row > .btn{ width:100%; }
+}
 /* === end station: check-out === */
 
 /* === station: check-in === */

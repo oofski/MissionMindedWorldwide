@@ -10,6 +10,7 @@ import { QUESTIONS as SURVEY_QUESTIONS } from '../../i18n/exitSurvey.js';
 import { scanBox } from '../components/wristband.js';
 import { patientInfoPanel } from '../components/patientHistory.js';
 import { lockBanner, adminLockButtons } from '../components/recordLock.js';
+import { chartSteps, glanceCard } from '../components/chartLayout.js';
 
 const fmtWhen = (ts) => { if (!ts) return '—'; const d = new Date(ts); return isNaN(d) ? String(ts) : d.toLocaleString(); };
 
@@ -190,9 +191,129 @@ export function renderCheckout(ctx, params = {}) {
     const summaryLabel = document.createTextNode('Visit summary PDF');
     acParts.result.then((ac) => { if (ac && ac.appendToRecord) summaryLabel.textContent = 'Visit summary + after-care PDF'; });
 
-    clear(root);
-    root.append(
-      el('div', { class: 'view-head' }, [
+    // v0.0.27: the record as a walk-through, in the order the desk works —
+    // review the visit, hand over the survey, the after-care, check out — in
+    // place of one "Actions" card that held all of it at once. Every card,
+    // label, button and message is the one it was; "Verify & dismiss" waits
+    // for the survey (or its decline) exactly as before, and lives in the bar
+    // at the foot of the screen, always in reach.
+    const dismissed = p.status === 'dismissed';
+    const unsigned = visitComplete && !tx.provider_signature;
+    const panels = recordPanels(p, id);
+
+    // 1. The visit, as the chair left it — and, for an administrator, the
+    // lock for a finished visit that was never locked, at the card's foot.
+    const reviewCard = el('div', { class: `card co-review ${visitComplete ? '' : 'card--alert'}`.trim() }, [
+      el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Visit review']),
+      locked
+        ? el('div', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Provider signed off — record locked'])
+        : visitComplete
+          ? el('div', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Visit marked complete'])
+          : dismissed
+            ? el('div', { class: 'banner banner--alert' }, [icon('alert', { size: 16 }), ` Left before the visit was finished${p.left_early_reason ? ' — ' + p.left_early_reason : ''}.`])
+            : el('div', { class: 'banner banner--alert' }, [icon('alert', { size: 16 }),
+              ` Not finished: ${notFinishedText(p)} If they are leaving now, check them out and say why.`]),
+      el('div', { class: 'kv-grid', style: 'margin-top:12px' }, [
+        kv('Provider', tx.provider_name), kv('Completed', tx.completed_at ? fmtWhen(tx.completed_at) : '—'),
+        kv('Completed by', p.completed_by_name), kv('Dental notes', tx.clinical_notes ? 'Present' : '—'),
+      ]),
+      tx.clinical_notes ? el('div', { class: 'box', style: 'margin-top:8px' }, [el('span', { class: 'field-label' }, ['Dental notes']), el('p', {}, [tx.clinical_notes])]) : null,
+      tx.provider_signature ? el('img', { class: 'sig-locked', src: tx.provider_signature })
+        : visitComplete ? el('div', { class: 'pill pill--warning', style: 'margin-top:8px' }, [el('span', { class: 'pill-dot' }), 'Not signed by the provider yet — completed to sign later']) : null,
+      panels.lockCtl ? el('div', { class: 'inline-row co-review-foot' }, [panels.lockCtl]) : null,
+    ]);
+
+    // 2. The survey: the one thing here that cannot be done after the
+    // patient leaves. Where it stands and its button on one line.
+    const surveyCard = el('div', { class: `card co-survey${surveyDone ? '' : ' co-survey--todo'}` }, [
+      el('div', { class: 'co-survey-row' }, [
+        el('div', { class: 'co-survey-info' }, [
+          el('div', { class: `pill ${st.pill}` }, [el('span', { class: 'pill-dot' }), st.label]),
+          // v0.0.24: answered anonymously, it cannot be reopened —
+          // its answers are not on this record.
+          st.anonymous ? el('p', { class: 'view-sub survey-anon-note' }, [icon('lock', { size: 13 }), ' The answers were added to the clinic’s totals, apart from this record, so they cannot be opened or changed.']) : null,
+          // The count comes from the survey itself, so this line cannot
+          // go stale again the way "12 questions" did when the survey
+          // moved back to check-out in one piece.
+          surveyDone ? null : el('p', { class: 'view-sub' }, [`${SURVEY_QUESTIONS.length} questions for MMW’s grant reporting. It is anonymous: the answers are only added to the clinic’s totals, never saved with the patient’s name or record. The patient can decline inside.`]),
+        ]),
+        st.anonymous ? null : el('button', {
+          class: 'btn btn--lg ' + (surveyDone ? 'btn--ghost' : 'btn--primary'),
+          onClick: () => takeSurvey(p),
+        }, [icon('clipboard', { size: 16 }), surveyDone ? 'Exit survey — review or change answers' : 'Exit survey — hand the tablet to the patient']),
+      ]),
+    ]);
+
+    // 3. What the patient takes home, side by side on a wide screen: the
+    // after-care sheet, and the optional summary. Neither holds up check-out.
+    const summaryCard = el('div', { class: 'card co-summary' }, [
+      el('div', { class: 'card-title' }, [icon('save', { size: 15 }), 'Before dismissing (optional)']),
+      el('div', { class: 'action-stack' }, [
+        // The summary ends with the after-care page once there is care
+        // to describe (appendToRecord), so saving or emailing it then
+        // hands the patient their instructions too — and the button
+        // says so only then.
+        el('button', { class: 'btn btn--ghost btn--block', onClick: async () => { try { const r = await api.pdfGenerate(id, 'summary'); if (r && r.saved) toast('Saved: ' + r.path, 'success'); } catch (e) { toast(e.message, 'error'); } } }, [icon('save', { size: 16 }), summaryLabel]),
+        p.email
+          ? el('button', { class: 'btn btn--ghost btn--block', onClick: () => emailSummary(p, acParts.result) }, [icon('mail', { size: 16 }), 'Email summary to patient'])
+          : el('div', {}, [
+              el('button', { class: 'btn btn--ghost btn--block', disabled: 'disabled' }, [icon('mail', { size: 16 }), 'Email summary to patient']),
+              el('p', { class: 'view-sub', style: 'margin-top:6px' }, ['No email on file.']),
+            ]),
+      ]),
+    ]);
+
+    // 4. Where things stand, in the words used above, just before the
+    // button: what is done and what is still to do.
+    const mark = (ic, text) => el('span', { class: 'co-ready-val' }, [icon(ic, { size: 15 }), text]);
+    const visitRow = locked ? { value: mark('checkCircle', 'Provider signed off — record locked'), tone: 'ok' }
+      : visitComplete ? { value: mark(unsigned ? 'alert' : 'checkCircle', unsigned ? 'Visit marked complete · not signed by the provider yet' : 'Visit marked complete'), tone: unsigned ? 'warn' : 'ok' }
+        // Checked out: early only when the record says so (the reason is
+        // kept), as the queue's "Left early" tag reads it.
+        : dismissed ? (p.left_early_reason ? { value: mark('alert', 'Left before the visit was finished'), tone: 'warn' } : { value: mark('checkCircle', 'Checked out') })
+          : { value: mark('alert', p.status === 'checked_in' ? 'Not finished' : 'Not finished — if they are leaving now, check them out and say why'), tone: 'danger' };
+    const readyCard = glanceCard({
+      title: 'Ready to check out?',
+      className: 'co-ready',
+      rows: [
+        { label: 'Visit', ...visitRow },
+        { label: 'Exit survey', value: mark(surveyDone ? 'checkCircle' : 'alert', st.label), tone: st.key === 'none' ? 'warn' : st.key === 'done' ? 'ok' : null },
+        { label: 'After-care', value: mark('info', 'Optional') },
+      ],
+    });
+
+    const steps = chartSteps([
+      { key: 'review', title: 'Review the visit', short: 'Review',
+        hint: 'Check the visit is finished and the provider’s notes are in. The patient’s information is folded underneath.',
+        kids: [reviewCard, panels.info] },
+      { key: 'survey', title: 'Exit survey',
+        hint: 'Hand the tablet to the patient before they leave. Answered or declined, either one lets you check them out.',
+        kids: [surveyCard] },
+      { key: 'aftercare', title: 'After-care & visit summary', short: 'After-care',
+        hint: 'Optional: print the instructions, save or email the summary. Check-out does not wait for either.',
+        kids: [el('div', { class: 'chart-duo' }, [aftercareBlock(p, acParts), summaryCard])] },
+      { key: 'checkout', title: 'Check out',
+        hint: dismissed ? 'This patient has been checked out.'
+          : p.status === 'checked_in' ? 'This patient has not been through the clinic yet.'
+            : 'Verify and dismiss the patient with the button at the foot of the screen.',
+        kids: [readyCard] },
+    ], { label: 'Check-out steps' });
+    steps.node.classList.add('co-steps');
+    steps.setState('review', { done: visitComplete });
+    steps.setState('survey', { done: surveyDone });
+    steps.setState('checkout', { done: dismissed });
+
+    // The station's one action, kept at the foot of the screen — the climax:
+    // last, prominent, on its own — with why it is waiting, when it is.
+    const actionBar = el('div', { class: 'chart-actions-bar co-actions-bar' }, dismissed
+      ? [el('div', { class: 'pill pill--neutral' }, [`Dismissed by ${p.dismissed_by_name || '—'} · ${fmtWhen(p.dismissed_at)}`])]
+      : [
+        whyNot ? el('p', { class: 'view-sub co-bar-why' }, [icon('alert', { size: 14 }), el('span', {}, [whyNot])]) : null,
+        el('button', { class: 'btn btn--primary', type: 'button', disabled: canDismiss ? null : 'disabled', title: whyNot, onClick: () => dismiss(p) }, [icon('checkCircle', { size: 16 }), 'Verify & dismiss patient']),
+      ]);
+
+    mount(root,
+      el('div', { class: 'view-head chart-head' }, [
         el('div', {}, [
           el('button', { class: 'btn btn--ghost btn--sm', onClick: () => queue() }, [icon('back', { size: 15 }), t('common.back')]),
           el('h1', {}, [`${p.first_name} ${p.last_name}`]),
@@ -200,77 +321,10 @@ export function renderCheckout(ctx, params = {}) {
         ]),
         statusPill(p.status, p),
       ]),
-      el('div', { class: 'split' }, [
-        el('div', { class: 'col col--wide' }, [
-          el('div', { class: `card ${visitComplete ? '' : 'card--alert'}` }, [
-            el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Visit review']),
-            locked
-              ? el('div', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Provider signed off — record locked'])
-              : visitComplete
-                ? el('div', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Visit marked complete'])
-                : p.status === 'dismissed'
-                  ? el('div', { class: 'banner banner--alert' }, [icon('alert', { size: 16 }), ` Left before the visit was finished${p.left_early_reason ? ' — ' + p.left_early_reason : ''}.`])
-                  : el('div', { class: 'banner banner--alert' }, [icon('alert', { size: 16 }),
-                    ` Not finished: ${notFinishedText(p)} If they are leaving now, check them out and say why.`]),
-            el('div', { class: 'kv-grid', style: 'margin-top:12px' }, [
-              kv('Provider', tx.provider_name), kv('Completed', tx.completed_at ? fmtWhen(tx.completed_at) : '—'),
-              kv('Completed by', p.completed_by_name), kv('Dental notes', tx.clinical_notes ? 'Present' : '—'),
-            ]),
-            tx.clinical_notes ? el('div', { class: 'box', style: 'margin-top:8px' }, [el('span', { class: 'field-label' }, ['Dental notes']), el('p', {}, [tx.clinical_notes])]) : null,
-            tx.provider_signature ? el('img', { class: 'sig-locked', src: tx.provider_signature })
-              : visitComplete ? el('div', { class: 'pill pill--warning', style: 'margin-top:8px' }, [el('span', { class: 'pill-dot' }), 'Not signed by the provider yet — completed to sign later']) : null,
-          ]),
-          ...recordPanels(p, id),
-        ]),
-        el('div', { class: 'col' }, [
-          el('div', { class: 'card' }, [
-            el('div', { class: 'card-title' }, [icon('checkCircle', { size: 15 }), 'Actions']),
-            el('div', { class: 'action-stack' }, [
-              // The survey, above the optional artefacts: it is the one thing
-              // here that cannot be done after the patient leaves.
-              el('div', { class: 'action-stack' }, [
-                el('span', { class: 'field-label' }, ['Exit survey']),
-                el('div', { class: `pill ${st.pill}` }, [el('span', { class: 'pill-dot' }), st.label]),
-                // v0.0.24: answered anonymously, it cannot be reopened —
-                // its answers are not on this record.
-                st.anonymous ? el('p', { class: 'view-sub survey-anon-note', style: 'margin-top:6px' }, [icon('lock', { size: 13 }), ' The answers were added to the clinic\u2019s totals, apart from this record, so they cannot be opened or changed.'])
-                  : el('button', {
-                    class: 'btn btn--block ' + (surveyDone ? 'btn--ghost' : 'btn--primary'),
-                    onClick: () => takeSurvey(p),
-                  }, [icon('clipboard', { size: 16 }), surveyDone ? 'Exit survey — review or change answers' : 'Exit survey — hand the tablet to the patient']),
-                // The count comes from the survey itself, so this line cannot
-                // go stale again the way "12 questions" did when the survey
-                // moved back to check-out in one piece.
-                surveyDone ? null : el('p', { class: 'view-sub', style: 'margin-top:6px' }, [`${SURVEY_QUESTIONS.length} questions for MMW\u2019s grant reporting. It is anonymous: the answers are only added to the clinic\u2019s totals, never saved with the patient\u2019s name or record. The patient can decline inside.`]),
-              ]),
-              aftercareBlock(p, acParts),
-              // Optional artefacts, grouped and de-emphasised so they read as
-              // secondary to the single primary action below.
-              el('div', { class: 'action-stack' }, [
-                el('span', { class: 'field-label' }, ['Before dismissing (optional)']),
-                // The summary ends with the after-care page once there is care
-                // to describe (appendToRecord), so saving or emailing it then
-                // hands the patient their instructions too — and the button
-                // says so only then.
-                el('button', { class: 'btn btn--ghost btn--block', onClick: async () => { try { const r = await api.pdfGenerate(id, 'summary'); if (r && r.saved) toast('Saved: ' + r.path, 'success'); } catch (e) { toast(e.message, 'error'); } } }, [icon('save', { size: 16 }), summaryLabel]),
-                p.email
-                  ? el('button', { class: 'btn btn--ghost btn--block', onClick: () => emailSummary(p, acParts.result) }, [icon('mail', { size: 16 }), 'Email summary to patient'])
-                  : el('div', {}, [
-                      el('button', { class: 'btn btn--ghost btn--block', disabled: 'disabled' }, [icon('mail', { size: 16 }), 'Email summary to patient']),
-                      el('p', { class: 'view-sub', style: 'margin-top:6px' }, ['No email on file.']),
-                    ]),
-              ]),
-              // Primary action — the climax: last, prominent, on its own.
-              p.status === 'dismissed'
-                ? el('div', { class: 'pill pill--neutral', style: 'margin-top:8px' }, [`Dismissed by ${p.dismissed_by_name || '—'} · ${fmtWhen(p.dismissed_at)}`])
-                : el('div', {}, [
-                  el('button', { class: 'btn btn--primary btn--block', style: 'margin-top:8px', disabled: canDismiss ? null : 'disabled', title: whyNot, onClick: () => dismiss(p) }, [icon('checkCircle', { size: 16 }), 'Verify & dismiss patient']),
-                  whyNot ? el('p', { class: 'view-sub', style: 'margin-top:6px' }, [whyNot]) : null,
-                ]),
-            ]),
-          ]),
-        ]),
-      ]),
+      // Locked (who locked it), or being corrected: said above the steps.
+      panels.banner,
+      steps.node,
+      actionBar,
     );
   }
 
@@ -331,14 +385,20 @@ export function renderCheckout(ctx, params = {}) {
     return '';
   }
 
+  // The record's after-care card: what applies, then its three buttons on
+  // one row (one under another on a narrow screen).
   function aftercareBlock(p, a) {
-    return el('div', { class: 'action-stack' }, [
-      el('span', { class: 'field-label' }, ['After-care instructions']),
-      a.chips,
-      a.note,
-      a.printBtn,
-      a.englishBtn,
-      el('button', { class: 'btn btn--ghost btn--block', onClick: () => previewAftercare(p, a.lang) }, [icon('eye', { size: 16 }), 'Preview']),
+    return el('div', { class: 'card co-aftercare' }, [
+      el('div', { class: 'card-title' }, [icon('print', { size: 15 }), 'After-care instructions']),
+      el('div', { class: 'action-stack' }, [
+        a.chips,
+        a.note,
+        el('div', { class: 'co-btn-row' }, [
+          a.printBtn,
+          a.englishBtn,
+          el('button', { class: 'btn btn--ghost btn--block', onClick: () => previewAftercare(p, a.lang) }, [icon('eye', { size: 16 }), 'Preview']),
+        ]),
+      ]),
     ]);
   }
 
@@ -476,14 +536,17 @@ export function renderCheckout(ctx, params = {}) {
   // correct contact details for follow-up. Check-out and the exit survey stay
   // open on a locked record: locking is about the clinical record, not about
   // letting the patient leave.
+  // v0.0.27: handed back as parts, for the screen to place: the banner above
+  // the steps, the lock button at the foot of the visit review, the
+  // information panel (folded) under it.
   function recordPanels(p, id) {
     const again = () => detail(id);
     const lockCtl = p.lock && (p.lock.locked || p.lock.amending) ? null : adminLockButtons(p, { onChanged: again });
-    return [
-      lockBanner(p, { onChanged: again, brief: true }),
-      lockCtl ? el('div', { class: 'inline-row', style: 'margin-bottom:var(--space-4)' }, [lockCtl]) : null,
-      patientInfoPanel(p, { title: 'Patient information & history', hideEmpty: true }),
-    ].filter(Boolean);
+    return {
+      banner: lockBanner(p, { onChanged: again, brief: true }),
+      lockCtl,
+      info: patientInfoPanel(p, { title: 'Patient information & history', hideEmpty: true }),
+    };
   }
 
   function kv(label, val) { return el('div', { class: 'kv' }, [el('span', { class: 'kv-label' }, [label]), el('span', { class: 'kv-val' }, [val || '—'])]); }
