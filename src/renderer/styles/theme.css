@@ -149,10 +149,14 @@ h3{ font-weight:var(--fw-semibold); }
 ::-webkit-scrollbar-track{ background:transparent; }
 
 /* ===== App shell ===== */
-.app-shell{ display:grid; grid-template-columns:var(--sidebar-w) 1fr; height:100vh; }
+.app-shell{ display:grid; grid-template-columns:var(--sidebar-w) 1fr; height:100vh;
+  /* One row exactly the window's height: a long sidebar (both menu groups
+     open on a 768-px laptop) scrolls inside itself, instead of making the
+     whole window scroll and pushing a chart's action bar below the screen. */
+  grid-template-rows:minmax(0, 1fr); overflow:hidden; }
 .app-fullscreen{ height:100vh; }
 
-.sidebar{ background:var(--surface-inverse); color:var(--text-on-inverse); display:flex; flex-direction:column; padding:20px 14px; gap:6px;
+.sidebar{ background:var(--surface-inverse); color:var(--text-on-inverse); display:flex; flex-direction:column; padding:20px 14px; gap:6px; min-height:0; overflow-y:auto;
   background-image:linear-gradient(180deg, #1b1f22 0%, var(--ink) 55%, var(--ink-deep) 100%); }
 .sidebar-brand{ display:flex; align-items:center; gap:11px; padding:6px 8px 16px; border-bottom:1px solid var(--border-inverse); margin-bottom:8px; }
 .brand-mark{ width:30px; height:30px; border-radius:6px; }
@@ -199,7 +203,7 @@ h3{ font-weight:var(--fw-semibold); }
 .ver-chip--update{ border-color:rgba(108,200,152,.55); color:#bfe6d0; }
 
 /* Main column */
-.main{ display:flex; flex-direction:column; overflow:hidden; }
+.main{ display:flex; flex-direction:column; overflow:hidden; min-height:0; }
 .topbar{ height:var(--topbar-h); flex:none; background:var(--surface); border-bottom:1px solid rgba(20,23,25,.06); display:flex; align-items:center; justify-content:space-between; padding:0 34px; }
 .topbar-event{ display:flex; flex-direction:column; }
 .te-label{ font-size:var(--fs-2xs); text-transform:uppercase; letter-spacing:var(--tracking-eyebrow); color:var(--text-subtle); font-weight:var(--fw-semibold); }

@@ -12,6 +12,7 @@ import { store } from '../store.js';
 import { statusPill } from './dashboard.js';
 import { bloodThinnerStatus, bloodThinnerText, bpStatus } from '../medFlags.js';
 import { scanBox } from '../components/wristband.js';
+import { chartSteps, foldCard, recordedText } from '../components/chartLayout.js';
 import { chipGrid } from '../forms.js';
 import {
   SURFACES, LEGACY_SURFACE_COUNTS, surfaceList, toothList, ANES_SITES, DENTAL_REFERRAL_TO, REFERRAL_URGENCY,
@@ -678,8 +679,8 @@ export function renderProvider(ctx, params = {}) {
     const rcTooth = toothIn(rState.recement.tooth);
     rcTooth.addEventListener('input', () => { rState.recement.tooth = rcTooth.value.trim(); });
 
-    const restorativeCard = el('div', { class: 'card' }, [
-      el('div', { class: 'card-title' }, [icon('tooth', { size: 15 }), 'Restorative']),
+    const restorativeCount = () => ['core_buildup', 'recement', 'denture', 'bridge'].filter((k) => rState[k].on).length;
+    const restorativeCard = foldCard({ title: 'Restorative', ic: 'tooth', open: restorativeCount() > 0, summary: recordedText(restorativeCount()), kids: [
       el('div', { class: 'proc-grid' }, [
         el('div', { class: 'proc-row' }, [
           chk(rState.core_buildup.on, 'Core build-up for crown', (v) => { rState.core_buildup.on = v; }), cbTooth,
@@ -697,7 +698,7 @@ export function renderProvider(ctx, params = {}) {
           pick(rState.bridge.action, ['Repair', 'New'], (v) => { rState.bridge.action = v.toLowerCase(); }),
         ]),
       ]),
-    ]);
+    ] });
 
     /* ---------- Referral (replaces the Services card, v0.0.15) ----------
        Where the dentist sends the patient for care this clinic cannot give.
@@ -739,9 +740,14 @@ export function renderProvider(ctx, params = {}) {
     const svc = tx.services || {};
     const SERVICE_LABELS = [['alveoplasty', 'Alveoplasty'], ['irm', 'IRM'], ['buccal', 'Buccal'], ['pulpotomy', 'Pulpotomy']];
     const legacyServices = SERVICE_LABELS.filter(([k]) => Number(svc[k]) > 0).map(([k, label]) => `${label} × ${Number(svc[k])}`);
-    const referralCard = el('div', { class: 'card' }, [
-      el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Referral']),
-      el('p', { class: 'subtle small', style: 'margin:-6px 0 12px' }, ['Record where this patient is being sent for care this clinic cannot give today.']),
+    const referralSummary = () => {
+      const picked = refTo.get();
+      if (!picked.length) return 'None';
+      return refItems.filter((r) => picked.includes(r.key)).map((r) => r.label).join(', ');
+    };
+    const referralHeld = storedTo.length > 0 || !!(ro.reason || ro.urgency || ro.tooth || ro.to_other) || legacyServices.length > 0 || !!(tr.checklist && tr.checklist.referral);
+    const referralCard = foldCard({ title: 'Referral', ic: 'clipboard', open: referralHeld, summary: referralSummary(), kids: [
+      el('p', { class: 'subtle small', style: 'margin:0 0 12px' }, ['Record where this patient is being sent for care this clinic cannot give today.']),
       refTo.node,
       refOtherField,
       el('div', { class: 'field-row' }, [
@@ -757,7 +763,7 @@ export function renderProvider(ctx, params = {}) {
       legacyServices.length
         ? el('p', { class: 'subtle small', style: 'margin:8px 0 0' }, [`Services recorded earlier (no longer collected): ${legacyServices.join(' · ')}`])
         : null,
-    ]);
+    ] });
 
     /* ---------- Notes ---------- */
     const otherProc = textarea(tx.other_procedures || '', 'Other procedure', 2, locked);
@@ -1499,10 +1505,157 @@ export function renderProvider(ctx, params = {}) {
       el('div', { class: 'card-title' }, [icon(ic, { size: 15 }), title]), ...kids,
     ]);
 
+    // v0.0.27: the chart as five phases under a step bar (chartLayout.js) —
+    // Review, Examine, Treatment, Referral & notes, Sign off — in place of one
+    // long column of cards of equal weight. Every card, field and button is
+    // the one it always was; the optional ones are folded to a line that says
+    // what they hold, open from the start when they hold something.
+
+    // Health at a glance: the allergies, conditions, medicines and consent
+    // first, with the full history (and its Edit) folded underneath.
+    const historyPanel = patientInfoPanel(p, {
+      priorVisits,
+      title: `Full patient history${priorVisits.length ? ` · ${priorVisits.length} prior visit(s)` : ''}`,
+      onSaved: historySaved,
+    });
+    const glance = el('div', { class: 'card chart-glance' }, [
+      el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Health at a glance']),
+      summarySlot,
+      historyPanel,
+    ]);
+    summarySlot.style.padding = '0';
+
+    const anesCount = () => Array.from(anesRows.children).map((r) => (r._get ? r._get() : {})).filter((a) => a.carps || a.location || a.tooth || a.name).length;
+    const anesCard = foldCard({
+      title: 'Anesthetic administered', ic: 'syringe', open: anesCount() > 0, summary: recordedText(anesCount()),
+      kids: [
+        el('p', { class: 'subtle small', style: 'margin:0 0 8px' }, ['Record each administration — agent, carpules, tooth and injection site. Add a row per site (e.g. #14 buccal infiltration, #30 IANB).']),
+        anesRows,
+        locked ? null : softBtn('plus', 'Add anesthetic', () => addAnes({})),
+      ],
+    });
+    // Cleaning belongs to the hygienist: folded, so it never competes with
+    // the dentist's fillings and extractions. Still fully usable, opened.
+    const cleanCount = () => CLEANING_OPTS.filter(([k]) => cleanState[k]).length + (cleanState.teeth || []).length;
+    const cleanCard = foldCard({
+      title: 'Cleaning (usually done by the hygienist)', ic: 'checkCircle', open: false,
+      summary: cleanCount() ? recordedText(cleanCount()) : 'Usually the hygienist',
+      kids: [bulkCleanControl(), cleaning],
+    });
+
+    const steps = chartSteps([
+      { key: 'review', title: 'Review', hint: 'Who the patient is, what to watch for, and the consents.', kids: [
+        el('div', { class: 'chart-duo' }, [glance, consentsPanel()]),
+        // Who saw the patient, and when: reference, folded to a line.
+        (() => {
+          const acc = accountabilityCard(p, tr, tx);
+          if (!acc) return null;
+          return foldCard({ title: 'Accountability', ic: 'clipboard', summary: 'Who saw the patient, and when',
+            kids: Array.from(acc.children).filter((c) => !c.classList.contains('card-title')) });
+        })(),
+      ] },
+      { key: 'examine', title: 'Examine', hint: 'The complaint, the X-rays taken, and the teeth of concern.', kids: [
+        panel('clipboard', 'Visit',
+          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Chief complaint']), complaint.node]),
+          el('div', { class: 'field-row', style: 'margin-bottom:10px' }, [
+            el('label', { class: 'field', style: 'margin:0;max-width:190px' }, [el('span', { class: 'field-label' }, ['Number of X-rays taken']), xraysTaken]),
+            el('div', {}, [el('span', { class: 'field-label' }, ['Images uploaded']), el('div', { style: 'padding-top:6px' }, [xrayCountEl])]),
+            tr.xray_station ? el('div', {}, [el('span', { class: 'field-label' }, ['X-ray station (recorded earlier)']), el('div', { style: 'padding-top:6px' }, [String(tr.xray_station)])]) : null,
+          ]),
+          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Triage notes']), triageNotes.node]),
+        ),
+        // The mouth — with F13 quadrant zoom buttons above the chart.
+        panel('tooth', 'Odontogram — tap teeth of concern', quadZoomBar(), odo.node),
+        // F10: oral-surgery consent tooth numbers (only when such a consent exists).
+        consentTeethPanel(),
+      ] },
+      { key: 'treatment', title: 'Treatment', hint: 'What is done at this visit — or left for a future one. Optional sections open with a tap.', kids: [
+        carrySlot,
+        panel('pen', 'Fillings',
+          fillingRows,
+          locked ? null : addFillingBtn),
+        panel('tooth', 'Extractions',
+          extractRows,
+          locked ? null : addExtractionBtn,
+          el('div', { class: 'field-row', style: 'margin-top:10px' }, [
+            el('label', { class: 'field', style: 'flex:1;margin:0' }, [el('span', { class: 'field-label' }, ['Other']), extOther]),
+            el('label', { class: 'field', style: 'margin:0;max-width:90px' }, [el('span', { class: 'field-label' }, ['Tooth #']), extOtherTooth]),
+          ])),
+        restorativeCard,
+        anesCard,
+        cleanCard,
+      ] },
+      { key: 'notes', title: 'Referral, X-rays & notes', short: 'Notes & X-rays', hint: 'Anything the clinic cannot do today, the images, and your notes.', kids: [
+        referralCard,
+        // X-rays — E1/E2: a capture target with click OR drag-and-drop;
+        // attachments show at once and print on the summary PDF.
+        panel('xray', 'X-rays',
+          el('p', { class: 'subtle small', style: 'margin:0 0 8px' }, ['Export the x-ray from DEXIS as a JPG, then tap Add X-ray to upload it — a quick form asks whether it’s a tooth, a quadrant, or general, names it, and files it to the chart. You can also drag an image straight onto the gallery. X-rays print on the summary PDF and sync to every laptop.']),
+          gallery, fileInput),
+        panel('clipboard', 'Notes',
+          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Other procedure']), otherProc.node]),
+          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Dental notes']), dentalNotes.node])),
+      ] },
+      { key: 'signoff', title: 'Sign off', hint: locked ? 'The record as it was signed off.' : 'Your printed name and signature — then the next step, in the bar at the foot of the screen.', kids: [
+        panel('pen', 'Provider sign-off',
+          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Printed name']), providerName]),
+          locked
+            ? (tx.provider_signature ? el('img', { class: 'sig-locked', src: tx.provider_signature }) : el('span', { class: 'subtle' }, ['—']))
+            : sigPad.node,
+          locked
+            ? exportButtons(ctx, id)
+            // Correcting a finished visit an administrator unlocked: its "Save
+            // amendment" and "Re-sign & lock" are in the bar at the foot.
+            : amending ? null
+            : el('div', { class: 'action-stack', style: 'margin-top:12px' }, [
+                // Less-common actions tucked away so the screen isn't a wall of
+                // buttons; the station's own actions are in the bar at the foot.
+                el('details', { class: 'collapse', style: 'margin-top:8px' }, [
+                  el('summary', { style: 'font-size:var(--fs-base)' }, ['More options']),
+                  el('div', { class: 'collapse-body action-stack' }, [
+                    // At Dental Triage, finishing the visit here (nothing that
+                    // needs a treatment chair) is the exception, not the default.
+                    atTriage ? el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: () => save('complete') }, [icon('checkCircle', { size: 16 }), 'Mark visit complete — no treatment chair needed']) : null,
+                    // Taken into a chair from Treatment Waiting and not treated
+                    // after all: back in the queue for a chair.
+                    p.status === 'in_treatment' && tr.treatment_waiting_at
+                      ? el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: () => save('waiting') }, [icon('calendar', { size: 16 }), 'Move back to Treatment Waiting']) : null,
+                    el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: transferToHygienist }, [icon('sparkle', { size: 16 }), 'Transfer to hygienist']),
+                    el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: () => save('lock') }, [icon('lock', { size: 16 }), 'Sign off & lock (make record read-only)']),
+                    store.can('admin', 'doctor')
+                      ? el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: async () => {
+                          try { const r = await api.pdfGenerate(id, 'summary'); if (r && r.saved) toast(`Saved: ${r.path}`, 'success'); }
+                          catch (e) { toast(e.message, 'error'); }
+                        } }, [icon('user', { size: 16 }), 'Patient summary PDF'])
+                      : null,
+                  ]),
+                ]),
+              ])),
+      ] },
+    ]);
+
+    // What each step holds, kept up to date as the chart is filled in: the
+    // count of this visit's fillings and extractions on Treatment, and the
+    // one-line summaries of the folded sections.
+    function refreshSteps() {
+      const nTx = Array.from(fillingRows.children).concat(Array.from(extractRows.children))
+        .map((r) => (r._get ? r._get() : {})).filter((x) => x.tooth && !isFutureRow(x)).length;
+      steps.setState('treatment', { count: nTx });
+      steps.setState('review', { done: !!(p.consents || []).some((c) => c.type === 'general') });
+      restorativeCard.setSummary(recordedText(restorativeCount()));
+      anesCard.setSummary(recordedText(anesCount()));
+      cleanCard.setSummary(cleanCount() ? recordedText(cleanCount()) : 'Usually the hygienist');
+      referralCard.setSummary(referralSummary());
+    }
+    let stepsQueued = false;
+    const queueSteps = () => { if (stepsQueued) return; stepsQueued = true; setTimeout(() => { stepsQueued = false; refreshSteps(); }, 0); };
+    ['input', 'change', 'click'].forEach((type) => steps.node.addEventListener(type, queueSteps));
+    refreshSteps();
+
     // mount() clears and appends while skipping nulls from the conditional
     // sections below (banners, consent panel, vitals strip).
     mount(root,
-      el('div', { class: 'view-head' }, [
+      el('div', { class: 'view-head chart-head' }, [
         el('div', {}, [
           backBtn(() => ctx.navigate('provider')),
           el('h1', {}, [`${p.first_name} ${p.last_name}`]),
@@ -1533,6 +1686,7 @@ export function renderProvider(ctx, params = {}) {
       // The blood-thinner banner, the Vitals handoff and the medical flags, in
       // one slot that is repainted when the history is corrected from this
       // chart — without re-rendering the chart and losing what is typed in it.
+      // Above the steps: what to watch for is never scrolled past.
       alertsSlot,
       // Signed off and locked (who, when; Unlock for an administrator), or
       // unlocked by an administrator to be amended (who, when, why).
@@ -1550,141 +1704,11 @@ export function renderProvider(ctx, params = {}) {
       !locked && p.status === 'treatment_waiting' ? el('div', { class: 'banner banner--info' }, [icon('calendar', { size: 16 }),
         `Treatment waiting — examined at Dental Triage${p.treatment_waiting_by_name ? ' by ' + p.treatment_waiting_by_name : ''}${tr.treatment_waiting_at ? ' · ' + fmtWhen(tr.treatment_waiting_at) : ''}. Saving here takes the patient into treatment.`]) : null,
 
-      // F20: accountability — who triaged / took vitals / signed off, with timestamps.
-      accountabilityCard(p, tr, tx),
-
       // D2: shared tooth-number quick-pick source (invisible; referenced by inputs).
       teethDatalist,
 
-      // Full patient history — the shared patient panel, CLOSED by default to
-      // keep actionable treatment leading the chart. The dentist can correct
-      // the history and the patient's details from it (Edit per section) until
-      // the record is signed off and locked.
-      (() => {
-        const hp = patientInfoPanel(p, {
-          priorVisits,
-          title: `Patient history${priorVisits.length ? ` · ${priorVisits.length} prior visit(s)` : ''}`,
-          onSaved: historySaved,
-        });
-        hp.style.marginBottom = 'var(--space-4)';
-        return hp;
-      })(),
+      steps.node,
 
-      // Consents — right under patient history so the dentist can have a missing
-      // consent (esp. oral surgery, with tooth numbers) completed at the chair.
-      consentsPanel(),
-
-      // Visit bar (paper top row) — Dental Triage is the planning hub now.
-      panel('clipboard', 'Visit & treatment plan',
-        el('div', { class: 'field-row', style: 'margin-bottom:10px' }, [
-          el('label', { class: 'field', style: 'margin:0;max-width:190px' }, [el('span', { class: 'field-label' }, ['Number of X-rays taken']), xraysTaken]),
-          el('div', {}, [el('span', { class: 'field-label' }, ['Images uploaded']), el('div', { style: 'padding-top:6px' }, [xrayCountEl])]),
-          tr.xray_station ? el('div', {}, [el('span', { class: 'field-label' }, ['X-ray station (recorded earlier)']), el('div', { style: 'padding-top:6px' }, [String(tr.xray_station)])]) : null,
-        ]),
-        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Chief complaint']), complaint.node]),
-        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Triage notes']), triageNotes.node]),
-      ),
-
-      // The mouth — with F13 quadrant zoom buttons above the chart.
-      panel('tooth', 'Odontogram — tap teeth of concern', quadZoomBar(), odo.node),
-
-      // F10: oral-surgery consent tooth numbers (only when such a consent exists).
-      consentTeethPanel(),
-
-      // LEAD WITH THE DENTIST'S WORK — fillings and extractions are always the
-      // prominent first thing after the odontogram (planning + execution both
-      // happen here now that the triage station is gone).
-      carrySlot,
-      panel('pen', 'Fillings',
-        fillingRows,
-        locked ? null : addFillingBtn),
-      panel('tooth', 'Extractions',
-        extractRows,
-        locked ? null : addExtractionBtn,
-        el('div', { class: 'field-row', style: 'margin-top:10px' }, [
-          el('label', { class: 'field', style: 'flex:1;margin:0' }, [el('span', { class: 'field-label' }, ['Other']), extOther]),
-          el('label', { class: 'field', style: 'margin:0;max-width:90px' }, [el('span', { class: 'field-label' }, ['Tooth #']), extOtherTooth]),
-        ])),
-
-      // Restorative, then Referral where Services used to be, between the
-      // chairside work and the anaesthetic — the order of the printed record.
-      restorativeCard,
-      referralCard,
-
-      // Anesthetic supports the extractions/fillings above — kept adjacent.
-      panel('syringe', 'Anesthetic administered',
-        el('p', { class: 'subtle small', style: 'margin:0 0 8px' }, ['Record each administration — agent, carpules, tooth and injection site. Add a row per site (e.g. #14 buccal infiltration, #30 IANB).']),
-        anesRows,
-        locked ? null : softBtn('plus', 'Add anesthetic', () => addAnes({}))),
-
-      // DEMOTED: cleaning belongs to the hygienist. Rendered inside a lightly
-      // styled <details> that is CLOSED by default, so it never competes with
-      // the dentist's extractions/fillings. Still fully functional (incl. the
-      // bulk-clean control) when opened.
-      el('details', {
-        class: 'card',
-        style: 'padding:0;overflow:hidden;margin-bottom:var(--space-4)',
-      }, [
-        el('summary', {
-          class: 'card-title',
-          style: 'cursor:pointer;list-style:none;padding:var(--space-3) var(--space-4);margin:0',
-        }, [icon('checkCircle', { size: 15 }), 'Cleaning (usually done by the hygienist)']),
-        el('div', { style: 'padding:0 var(--space-4) var(--space-4)' }, [bulkCleanControl(), cleaning]),
-      ]),
-
-      // X-rays — provider can add/view (user priority). E1/E2: prominent capture
-      // target with click OR drag-and-drop; attachments show immediately below and
-      // are included in the summary PDF.
-      panel('xray', 'X-rays',
-        el('p', { class: 'subtle small', style: 'margin:0 0 8px' }, ['Export the x-ray from DEXIS as a JPG, then tap Add X-ray to upload it — a quick form asks whether it’s a tooth, a quadrant, or general, names it, and files it to the chart. You can also drag an image straight onto the gallery. X-rays print on the summary PDF and sync to every laptop.']),
-        gallery, fileInput),
-
-      panel('clipboard', 'Notes',
-        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Other procedure']), otherProc.node]),
-        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Dental notes']), dentalNotes.node])),
-
-      // Patient summary — reference data, DEMOTED into a closed <details> so the
-      // chart leads with treatment, not reference data.
-      el('details', { class: 'card', style: 'padding:0;overflow:hidden;margin-bottom:var(--space-4)' }, [
-        el('summary', { class: 'card-title', style: 'cursor:pointer;list-style:none;padding:var(--space-3) var(--space-4);margin:0' }, [icon('user', { size: 15 }), 'Patient summary']),
-        summarySlot,
-      ]),
-
-      // Provider sign-off + export.
-      panel('pen', 'Provider sign-off',
-        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Printed name']), providerName]),
-        locked
-          ? (tx.provider_signature ? el('img', { class: 'sig-locked', src: tx.provider_signature }) : el('span', { class: 'subtle' }, ['—']))
-          : sigPad.node,
-        locked
-          ? exportButtons(ctx, id)
-          // Correcting a finished visit an administrator unlocked: its "Save
-          // amendment" and "Re-sign & lock" are in the bar at the foot.
-          : amending ? null
-          : el('div', { class: 'action-stack', style: 'margin-top:12px' }, [
-              // Less-common actions tucked away so the screen isn't a wall of
-              // buttons; the station's own actions are in the bar at the foot.
-              el('details', { class: 'collapse', style: 'margin-top:8px' }, [
-                el('summary', { style: 'font-size:var(--fs-base)' }, ['More options']),
-                el('div', { class: 'collapse-body action-stack' }, [
-                  // At Dental Triage, finishing the visit here (nothing that
-                  // needs a treatment chair) is the exception, not the default.
-                  atTriage ? el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: () => save('complete') }, [icon('checkCircle', { size: 16 }), 'Mark visit complete — no treatment chair needed']) : null,
-                  // Taken into a chair from Treatment Waiting and not treated
-                  // after all: back in the queue for a chair.
-                  p.status === 'in_treatment' && tr.treatment_waiting_at
-                    ? el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: () => save('waiting') }, [icon('calendar', { size: 16 }), 'Move back to Treatment Waiting']) : null,
-                  el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: transferToHygienist }, [icon('sparkle', { size: 16 }), 'Transfer to hygienist']),
-                  el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: () => save('lock') }, [icon('lock', { size: 16 }), 'Sign off & lock (make record read-only)']),
-                  store.can('admin', 'doctor')
-                    ? el('button', { class: 'btn btn--ghost btn--block', type: 'button', onClick: async () => {
-                        try { const r = await api.pdfGenerate(id, 'summary'); if (r && r.saved) toast(`Saved: ${r.path}`, 'success'); }
-                        catch (e) { toast(e.message, 'error'); }
-                      } }, [icon('user', { size: 16 }), 'Patient summary PDF'])
-                    : null,
-                ]),
-              ]),
-            ])),
       // The station's actions, kept at the foot of the screen: the chart is
       // several screens tall, and they used to be at the very bottom of it.
       // Which one leads follows where the patient is. At Dental Triage the
