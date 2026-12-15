@@ -6000,6 +6000,10 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
         log(!!card() && /Medical history — not asked yet/.test(card().textContent) && /Dental history — not asked yet/.test(card().textContent)
           && !!signOff() && signOff().disabled && /ask the health questions|health questions above/.test(emtD.querySelector('.next-step-bar').textContent),
           'v0.0.26 walk-ins: Vitals shows "Health questions — ask the patient", both not asked yet, and sign-off waits for them');
+        const histStep = emtD.querySelector('.chart-phase[data-phase="history"]');
+        log(!!histStep && histStep.contains(card()) && /^Health questions & history$/.test(histStep.querySelector('.chart-phase-title').textContent)
+          && !!(card().compareDocumentPosition(emtD.querySelector('details.patient-info')) & window.Node.DOCUMENT_POSITION_FOLLOWING),
+          'v0.0.27 walk-ins: the health questions open step 2, "Health questions & history", ahead of the history itself');
         // Ask now: the medical history, with the check-in form itself.
         card().querySelector('.health-q-row[data-section="medical_history"] .health-q-ask').click();
         await settle();
@@ -8826,6 +8830,20 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     btnIn(panelV, /^Reviewed with patient — no changes$/).click(); await settle();
     log(db.getPatient(vtl.id).triage.history_reviewed_by_name === 'C emt' && /Reviewed by C emt/.test(emtV.querySelector('details.patient-info').textContent),
       'Vitals: "Reviewed with patient — no changes" stamps the review, and the screen says who');
+    // v0.0.27: the screen as three steps under the step bar — the readings,
+    // the health history, sign-off — with the sign-off bar the chart's last
+    // child (a sticky bar sticks only within its parent, so it stays at the
+    // foot of the screen all the way down), the band's reprint in the header,
+    // and a tick on a step once it is done.
+    const phaseOfV = (node) => (node && node.closest('.chart-phase') ? node.closest('.chart-phase').dataset.phase : null);
+    const stepsV = emtV.querySelector('.chart-steps');
+    const tickV = (k) => emtV.querySelector(`.chart-stepnav-link[data-phase="${k}"]`).classList.contains('is-done');
+    log(!!stepsV && $all('.chart-phase', emtV).map((sec) => sec.dataset.phase).join(',') === 'vitals,history,signoff'
+      && phaseOfV(vitalsCard) === 'vitals' && phaseOfV(emtV.querySelector('details.patient-info')) === 'history'
+      && stepsV.lastElementChild === nextCard && nextCard.classList.contains('next-step-bar')
+      && !!btnIn(emtV.querySelector('.chart-head details.emt-band'), /^Print wristband$/)
+      && tickV('history') && !tickV('vitals') && !tickV('signoff'),
+      'Vitals: laid out as three steps — Vitals, Health history, Sign off — with the sign-off bar last in the chart, the wristband reprint in the header, and the reviewed history ticked on the step bar');
     const sysIn = $all('input', vitalsCard)[0];
     setInput(sysIn, '150');
     cardOf(emtV.querySelector('details.patient-info'), 'medical_history').querySelector('.card-edit').click(); await settle();

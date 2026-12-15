@@ -126,6 +126,88 @@
 /* === end station: cleanings === */
 
 /* === station: vitals === */
+/* views/emt.js: Vitals as three steps — Vitals, Health history, Sign off. */
+
+/* The queue: a rule between the patients still waiting for Vitals and those
+   already sent on. */
+.data-table tbody tr.emt-row--first-sent > td{ border-top:2px solid var(--border); }
+
+/* The header: the status, and under it the wristband as a small chip whose
+   label (and Print wristband) opens over the page. */
+.emt-head-side{ display:flex; flex-direction:column; align-items:flex-end; gap:8px; flex:none; }
+.emt-chart .emt-band{ position:relative; margin:0; overflow:visible; border-radius:var(--radius-full); }
+.emt-chart .emt-band > summary{
+  justify-content:flex-start; gap:8px; padding:5px 10px 5px 12px; border-radius:var(--radius-full);
+  font-family:inherit; font-size:var(--fs-sm); font-weight:var(--fw-semibold);
+}
+.emt-chart .emt-band > summary:hover{ border-radius:var(--radius-full); }
+.emt-chart .emt-band > summary:focus-visible{ outline:none; box-shadow:var(--focus-ring); }
+.emt-chart .emt-band[open] > summary{ border-bottom:0; border-radius:var(--radius-full); background:var(--surface-hover); }
+.emt-band-name{ display:inline-flex; align-items:center; gap:6px; }
+.emt-band-chev{ display:inline-flex; color:var(--text-subtle); transform:rotate(90deg); transition:transform var(--dur) var(--ease); }
+.emt-band[open] .emt-band-chev{ transform:rotate(-90deg); }
+.emt-chart .emt-band > .collapse-body{
+  position:absolute; right:0; top:calc(100% + 8px); z-index:8;
+  width:max-content; max-width:min(440px, calc(100vw - 48px)); padding:16px;
+  background:var(--surface-raised); border:var(--border-line); border-radius:var(--radius-md); box-shadow:var(--shadow-lg);
+}
+
+/* Step 1: the five readings on one line on a laptop — blood pressure, pulse,
+   sugar, breathing, as on the printed record — and the re-checks on the
+   same columns, each number under its own. Status and Save at the foot. */
+.emt-chart .emt-vitals-grid{ grid-template-columns:repeat(5, minmax(0, 1fr)); }
+.emt-chart .emt-vitals-card .emt-vitals-grid > .field{ margin-bottom:0; }
+.emt-chart .emt-recheck-row{ margin:12px 0 0; }
+.emt-vitals-foot{
+  display:flex; align-items:center; justify-content:space-between; gap:12px 16px; flex-wrap:wrap;
+  margin-top:18px; padding-top:14px; border-top:var(--divider);
+}
+.emt-vitals-status{ display:flex; flex-direction:column; gap:6px; min-width:0; }
+.emt-vitals-status p{ margin:0; }
+.emt-save-vitals{ min-width:168px; }
+
+/* Step 2: a desk walk-in's two health questions side by side, each a tile
+   with its own button. */
+.emt-chart .health-q-rows{ display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
+.emt-chart .health-q-row{ padding:10px 12px 10px 14px; border:var(--border-line); border-radius:var(--radius-sm); background:var(--surface); }
+
+/* Step 3: the sign-off bar — one line, kept at the foot of the screen, and
+   right under the Sign off heading at the end of the chart. */
+.emt-chart .chart-phase[data-phase="signoff"]{ margin-bottom:12px; }
+.emt-chart .chart-phase-body:empty{ display:none; }
+/* Its card is drawn by ::before, over a strip of the page's own colour (the
+   kit's ::after, reaching up behind the whole bar), so nothing scrolling
+   underneath shows through at its rounded corners. */
+.emt-chart .next-step-bar{
+  display:flex; align-items:center; gap:10px 18px; flex-wrap:wrap;
+  margin:0; padding:12px 16px 12px 22px; border-radius:var(--radius-lg);
+  background:transparent; border-color:transparent; box-shadow:none;
+}
+.emt-chart .next-step-bar::before{
+  content:''; position:absolute; inset:-1px; z-index:-1; pointer-events:none;
+  background:var(--surface); border:1px solid rgba(20,23,25,.07); border-radius:inherit;
+  box-shadow:0 -6px 18px rgba(16,24,32,.10);
+}
+.emt-chart .next-step-bar::after{ top:0; height:calc(100% + 34px); z-index:-2; }
+.emt-chart .next-step-bar > .card-title{ flex:none; align-self:stretch; margin:0; padding-right:18px; border-right:var(--divider); }
+.emt-next-slot{ flex:1 1 300px; min-width:0; }
+.emt-next{ display:flex; align-items:center; justify-content:space-between; gap:10px 16px; flex-wrap:wrap; }
+.emt-next-info{ flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:4px; }
+.emt-next-info p{ margin:0; }
+.emt-next-route{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.emt-next-actions{ display:flex; align-items:center; justify-content:flex-end; gap:var(--space-3); flex-wrap:wrap; }
+.emt-sign-off{ min-width:240px; }
+
+@media (max-width:1180px){
+  .emt-chart .emt-vitals-grid{ grid-template-columns:repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width:640px){
+  .emt-chart .emt-vitals-grid{ grid-template-columns:1fr; }
+  .emt-chart .next-step-bar > .card-title{ flex-basis:100%; padding-right:0; border-right:0; }
+  .emt-save-vitals, .emt-sign-off{ width:100%; min-width:0; }
+  .emt-next-actions{ width:100%; }
+  .emt-next-actions .btn{ flex:1 1 auto; }
+}
 /* === end station: vitals === */
 
 /* === station: check-out === */

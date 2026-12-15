@@ -11,6 +11,7 @@ import { sortedByName } from '../patientSort.js';
 import { sortedByWait, waitCell, waitOrderNote, arrivedAt, clockText } from '../waitTimes.js';
 import { scanBox, wristbandLabel, printWristband } from '../components/wristband.js';
 import { VITAL_LIMITS, vitalsProblems } from '../vitalsRange.js';
+import { chartSteps } from '../components/chartLayout.js';
 
 // Before a reading is saved: one that cannot be real is refused, naming it,
 // and one that is possible but unusual is put to the EMT to re-check first.
@@ -102,9 +103,13 @@ export function renderEmt(ctx, params = {}) {
     const sentOn = sortedByName(notDismissed.filter((p) => p.status !== 'checked_in'));
     const live = [...atVitals, ...sentOn];
     const canExport = store.can('admin', 'doctor', 'checkout');
+    // A rule between the two: the ones still to see above it, the ones
+    // already sent on (looked up, not worked down) below.
+    const firstSent = atVitals.length ? sentOn[0] : null;
     const rows = live.map((p) => el('tr', {
+      class: p === firstSent ? 'emt-row--first-sent' : null,
       style: 'cursor:pointer',
-      onClick: () => detail(p.id),
+      onClick: () => openChart(p.id),
     }, [
       el('td', {}, [el('strong', {}, [`${p.last_name}, ${p.first_name}`]),
         (p.flags && p.flags.length) ? el('span', { class: 'flag-dot' }, [icon('flag', { size: 13 }), String(p.flags.length)]) : null,
@@ -136,7 +141,7 @@ export function renderEmt(ctx, params = {}) {
         }, [icon('records', { size: 15 })]) : null,
         el('button', {
           class: 'btn btn--primary btn--sm',
-          onClick: (e) => { e.stopPropagation(); detail(p.id); },
+          onClick: (e) => { e.stopPropagation(); openChart(p.id); },
         }, ['Open', icon('chevron', { size: 15 })]),
       ])]),
     ]));
@@ -154,7 +159,7 @@ export function renderEmt(ctx, params = {}) {
       // Scanning the band is the intended way in: it beats hunting a name in a
       // queue of fifty, and it is the step the paper flow already assumes.
       el('div', { style: 'margin-bottom:var(--space-4)' }, [
-        scanBox({ onFound: (p) => detail(p.id) }),
+        scanBox({ onFound: (p) => openChart(p.id) }),
       ]),
       el('div', { class: 'card' }, [
         atVitals.length > 1 ? waitOrderNote(`Waiting for Vitals (${atVitals.length}) first, longest wait at the top — the top of the list goes next. Patients already sent on follow, A–Z.`) : null,
@@ -166,6 +171,16 @@ export function renderEmt(ctx, params = {}) {
         ]),
       ]),
     );
+  }
+
+  // A chart opened from the queue starts at its first step: the screen kept
+  // the queue's scroll, and a patient picked from far down the list opened
+  // part-way down the health history. (A repaint of the chart itself, after
+  // a save, stays where it was.)
+  async function openChart(id) {
+    const sc = root.closest('.main-scroll');
+    await detail(id);
+    if (sc && root.isConnected) sc.scrollTop = 0;
   }
 
   // C3: generate a summary PDF for a patient (used from the list rows).
@@ -206,6 +221,17 @@ export function renderEmt(ctx, params = {}) {
     // A signed-off, locked record is read here, not changed: the data layer
     // refuses vitals and routing on it for everyone but an administrator.
     const readOnly = !!(p.treatment && p.treatment.locked) && !store.is('admin');
+    // The step bar (built at the foot of this function) and its ticks: the
+    // readings saved, the health questions asked and the history reviewed,
+    // the patient signed off.
+    let steps = null;
+    function refreshSteps() {
+      if (!steps) return;
+      const tri = p.triage || {};
+      steps.setState('vitals', { done: tri.bp_systolic != null || tri.heart_rate != null });
+      steps.setState('history', { done: !p.health_pending && !!tri.history_reviewed_at });
+      steps.setState('signoff', { done: !!tri.emt_signed_off });
+    }
 
     const lim = (k) => ({ min: String(VITAL_LIMITS[k].min), max: String(VITAL_LIMITS[k].max) });
     const sys = el('input', { class: 'input', type: 'number', ...lim('bp_systolic'), placeholder: t('intake.bpSys'), value: tr.bp_systolic != null ? tr.bp_systolic : (m.bp_systolic || '') });
@@ -260,9 +286,11 @@ export function renderEmt(ctx, params = {}) {
         c(rs, st.sysHigh); c(rd, st.diaHigh);
       };
       rs.addEventListener('input', paintRow); rd.addEventListener('input', paintRow);
-      const row = el('div', { class: 'field', style: 'margin-top:var(--space-2)' }, [
+      // On the same columns as the first reading, so each number sits under
+      // its own: systolic under systolic, pulse under pulse.
+      const row = el('div', { class: 'field emt-recheck-row' }, [
         el('span', { class: 'field-label' }, [`Re-check #${recheckRows.children.length + 1}`]),
-        el('div', { class: 'vitals-grid' }, [rs, rd, rh]),
+        el('div', { class: 'vitals-grid emt-vitals-grid' }, [rs, rd, rh]),
       ]);
       row._get = () => ({ bp_systolic: rs.value.trim(), bp_diastolic: rd.value.trim(), heart_rate: rh.value.trim() });
       recheckRows.append(row);
@@ -270,7 +298,7 @@ export function renderEmt(ctx, params = {}) {
       updateRecheckAffordance();
     }
     const addRecheckBtn = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', style: 'margin-top:var(--space-2)', onClick: () => makeRecheck() }, [icon('plus', { size: 15 }), 'Add another BP reading']);
-    const recheckSection = el('div', { style: 'margin-top:var(--space-2);display:none' }, [
+    const recheckSection = el('div', { class: 'emt-recheck', style: 'margin-top:var(--space-2);display:none' }, [
       el('p', { class: 'subtle small', style: 'margin:0' }, ['Blood pressure is high — you may record up to two more readings.']),
       recheckRows,
       addRecheckBtn,
@@ -368,7 +396,7 @@ export function renderEmt(ctx, params = {}) {
 
     // Canonical blood-thinner status line (shared helper) — same wording every
     // screen shows. The dedicated Yes/No modal is the single source of truth.
-    const bloodThinnerLine = el('p', { style: 'margin-top:var(--space-2)' });
+    const bloodThinnerLine = el('p', { class: 'emt-thinner-line' });
     function paintThinnerLine() {
       const bt = bloodThinnerText(p);
       const answered = tr.blood_thinner === 'yes' || tr.blood_thinner === 'no';
@@ -394,7 +422,7 @@ export function renderEmt(ctx, params = {}) {
     const historySlot = el('div', {});
     let historyPanel = null;
     function afterHistorySaved(np) {
-      p = np; paintThinnerBanner(); paintThinnerLine(); paintNextStep(); paintHealth();
+      p = np; paintThinnerBanner(); paintThinnerLine(); paintNextStep(); paintHealth(); refreshSteps();
     }
     function paintHistory(open) {
       historyPanel = patientInfoPanel(p, {
@@ -406,7 +434,6 @@ export function renderEmt(ctx, params = {}) {
           if ((np.triage || {}).history_reviewed_at) historyPanel.open = false;
         },
       });
-      historyPanel.style.marginTop = 'var(--space-4)';
       historyPanel.open = open;
       historySlot.replaceChildren(historyPanel);
     }
@@ -435,7 +462,7 @@ export function renderEmt(ctx, params = {}) {
           }),
         }, [icon('pen', { size: 14 }), done ? 'Review' : 'Ask now']),
       ]);
-      healthSlot.replaceChildren(el('div', { class: 'card health-qs-card' + (gap ? ' health-qs-card--todo' : ''), style: 'margin-top:var(--space-4)' }, [
+      healthSlot.replaceChildren(el('div', { class: 'card health-qs-card' + (gap ? ' health-qs-card--todo' : '') }, [
         el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Health questions — ask the patient']),
         el('p', { class: 'subtle small', style: 'margin:0 0 var(--space-3)' }, [
           gap
@@ -460,8 +487,8 @@ export function renderEmt(ctx, params = {}) {
     // reason beside them, until there is a reading.
     const routeBtns = [];
     const vitalsGateNote = el('p', {
-      class: 'subtle small',
-      style: 'margin-top:var(--space-2); color:var(--warning)',
+      class: 'subtle small emt-gate-note',
+      style: 'color:var(--warning)',
     }, ['Enter a blood pressure or pulse above to sign off.']);
     function gateRouteBtns() {
       const vitalsReady = vitalsOnFile || !!sys.value.trim() || !!hr.value.trim();
@@ -480,10 +507,19 @@ export function renderEmt(ctx, params = {}) {
     // Next-step card (B2): sign-off defaults to the provider the patient picked
     // at check-in (tr.route). Routing is the sign-off — it moves them onward.
     const inlineRouteBtn = (route) => routeBtn({
-      class: 'btn btn--primary btn--sm',
+      class: 'btn btn--primary',
+      type: 'button',
       onClick: () => doRoute(id, route, pendingVitals()),
-    }, [icon(ROUTES[route].ic, { size: 15 }), ROUTES[route].choice]);
+    }, [icon(ROUTES[route].ic, { size: 16 }), ROUTES[route].choice]);
     const INSTEAD = { dentist: 'Send to Dental Triage instead', hygienist: 'Send to the hygienist instead' };
+
+    // v0.0.27: the bar is one line — where the patient goes (and what sign-off
+    // still waits for) on the left, the buttons on the right, the one that
+    // signs off last — so it no longer covers a third of a laptop's screen.
+    const nextRow = (info, actions) => el('div', { class: 'emt-next' }, [
+      el('div', { class: 'emt-next-info' }, info),
+      actions.some(Boolean) ? el('div', { class: 'emt-next-actions' }, actions) : null,
+    ]);
 
     // Built from the record as it now stands (`p`), so a re-route by an edit on
     // this screen shows at once.
@@ -493,50 +529,51 @@ export function renderEmt(ctx, params = {}) {
       let nextStepBody;
       if (tr.emt_signed_off && tr.route && ROUTES[tr.route]) {
         const other = OTHER[tr.route];
-        nextStepBody = el('div', {}, [
-          el('div', { style: 'display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap' }, [
+        nextStepBody = nextRow([
+          el('div', { class: 'emt-next-route' }, [
             icon('checkCircle', { size: 16 }),
             el('strong', {}, [`Signed off · sent to ${ROUTES[tr.route].label}`]),
           ]),
-          el('p', { class: 'subtle small', style: 'margin-top:var(--space-2)' }, [
+          el('p', { class: 'subtle small' }, [
             `by ${p.routed_by_name || '—'}${tr.routed_at ? ' · ' + fmtWhen(tr.routed_at) : ''}`,
           ]),
+        ], [
           other ? el('button', {
-            class: 'btn btn--ghost btn--sm',
-            style: 'margin-top:var(--space-3)',
+            class: 'btn btn--ghost',
+            type: 'button',
             onClick: () => doRoute(id, other, pendingVitals()),
-          }, [icon(ROUTES[other].ic, { size: 15 }), `Transfer to ${ROUTES[other].label} instead`]) : null,
+          }, [icon(ROUTES[other].ic, { size: 16 }), `Transfer to ${ROUTES[other].label} instead`]) : null,
         ]);
       } else if (tr.route && ROUTES[tr.route]) {
         const other = OTHER[tr.route];
-        nextStepBody = el('div', {}, [
-          el('div', { style: 'display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap' }, [
+        nextStepBody = nextRow([
+          el('div', { class: 'emt-next-route' }, [
             el('span', { class: 'subtle small' }, ['Routed automatically to:']),
             routePill(tr.route),
           ]),
-          routeBtn({
-            class: 'btn btn--primary btn--block',
-            style: 'margin-top:var(--space-3)',
-            onClick: () => doRoute(id, tr.route, pendingVitals()),
-          }, [icon(ROUTES[tr.route].ic, { size: 16 }), `Sign off & send to ${ROUTES[tr.route].label}`]),
           vitalsGateNote,
+        ], [
           other ? routeBtn({
-            class: 'btn btn--ghost btn--sm btn--block',
-            style: 'margin-top:var(--space-2)',
+            class: 'btn btn--ghost',
+            type: 'button',
             onClick: () => doRoute(id, other, pendingVitals()),
           }, [INSTEAD[other]]) : null,
+          routeBtn({
+            class: 'btn btn--primary emt-sign-off',
+            type: 'button',
+            onClick: () => doRoute(id, tr.route, pendingVitals()),
+          }, [icon(ROUTES[tr.route].ic, { size: 16 }), `Sign off & send to ${ROUTES[tr.route].label}`]),
         ]);
       } else {
-        nextStepBody = el('div', {}, [
+        nextStepBody = nextRow([
           // Nothing to derive a station from: a returning patient starting a
           // fresh visit has no visit type yet. Better to ask than to guess and
           // silently put a cleaning in the Dental Triage queue.
           el('p', { class: 'subtle small' }, ['Nothing recorded to route from — choose a station:']),
           vitalsGateNote,
-          el('div', { style: 'display:flex;gap:var(--space-2);flex-wrap:wrap;margin-top:var(--space-2)' }, [
-            inlineRouteBtn('dentist'),
-            inlineRouteBtn('hygienist'),
-          ]),
+        ], [
+          inlineRouteBtn('dentist'),
+          inlineRouteBtn('hygienist'),
         ]);
       }
 
@@ -550,22 +587,93 @@ export function renderEmt(ctx, params = {}) {
       }
       return nextStepBody;
     }
-    const nextStepSlot = el('div', {});
+    const nextStepSlot = el('div', { class: 'emt-next-slot' });
     function paintNextStep() { nextStepSlot.replaceChildren(nextStepBodyFor()); gateRouteBtns(); }
     paintNextStep();
     paintHealth();
     [sys, hr].forEach((inp) => inp.addEventListener('input', gateRouteBtns));
     // Kept in reach at the foot of the screen: sign-off used to sit some
     // 1,700px down, past the whole health history.
-    const nextStep = el('div', { class: 'card next-step-bar', style: 'margin-top:var(--space-4)' }, [
+    const nextStep = el('div', { class: 'card next-step-bar' }, [
       el('div', { class: 'card-title' }, [icon('checkCircle', { size: 15 }), 'Next step']),
       nextStepSlot,
     ]);
     if (readOnly) [sys, dia, hr, glu, resp, ...recheckRows.querySelectorAll('input')].forEach((inp) => { inp.disabled = true; });
 
-    clear(root);
-    root.append(el('div', {}, [
-      el('div', { class: 'view-head' }, [
+    // v0.0.27: the screen as three numbered steps under a step bar
+    // (chartLayout.js) — Vitals, Health history, Sign off — in place of a
+    // column of panels of equal weight. Every field, question and button is
+    // the one it was; only where it sits has changed.
+
+    // The band, with a reprint: a torn or missing band otherwise strands the
+    // patient at every later station, which all key off the scan. A small
+    // chip beside the status now, opening over the page, rather than a
+    // full-width panel ahead of the vitals.
+    const band = el('details', { class: 'collapse emt-band' }, [
+      el('summary', {}, [
+        el('span', { class: 'emt-band-name' }, [icon('scan', { size: 15 }), ' Wristband']),
+        el('span', { class: 'mono subtle' }, [p.patient_code || '—']),
+        el('span', { class: 'emt-band-chev', 'aria-hidden': 'true' }, [icon('chevron', { size: 13 })]),
+      ]),
+      el('div', { class: 'collapse-body' }, [
+        wristbandLabel(p),
+        el('button', { class: 'btn btn--ghost btn--sm', type: 'button', style: 'margin-top:var(--space-3)', onClick: () => printWristband(p) },
+          [icon('print', { size: 15 }), 'Print wristband']),
+      ]),
+    ]);
+    band.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && band.open) { band.open = false; band.querySelector('summary').focus(); }
+    });
+
+    // Step 1: the readings, with what they lead to (the high-BP warning and
+    // its re-checks) under them, and their status and Save at the foot.
+    const vitalsCard = el('div', { class: 'card emt-vitals-card' }, [
+      el('div', { class: 'card-title' }, [icon('syringe', { size: 15 }), t('intake.vitalsTitle')]),
+      el('div', { class: 'vitals-grid emt-vitals-grid' }, [
+        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, [t('intake.bpSys')]), sys]),
+        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, [t('intake.bpDia')]), dia]),
+        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, [t('intake.hr')]), hr]),
+        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Blood sugar']), glu]),
+        el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Respiration']), resp]),
+      ]),
+      bpWarn,
+      recheckSection,
+      el('div', { class: 'emt-vitals-foot' }, [
+        el('div', { class: 'emt-vitals-status' }, [lastRecorded, bloodThinnerLine]),
+        readOnly ? null : el('button', { class: 'btn btn--soft emt-save-vitals', type: 'button', onClick: save }, [icon('save', { size: 16 }), 'Save vitals']),
+      ]),
+    ]);
+
+    // A desk walk-in is asked the health questions here (step 2's first card).
+    const walkIn = !!(p.health_at_vitals && !readOnly && p.status === 'checked_in');
+    const signedOff = !!(tr.emt_signed_off && tr.route && ROUTES[tr.route]);
+    // What sign-off still waits for (the same gate as the bar's note), said
+    // only while it is so.
+    const signNeeds = [!vitalsOnFile ? 'a blood pressure or pulse' : null, p.health_pending ? 'the health questions asked' : null].filter(Boolean);
+    steps = chartSteps([
+      { key: 'vitals', title: 'Vitals',
+        hint: readOnly ? 'The readings recorded at this visit.' : 'Enter the readings, then save them — saving asks about blood thinners if that has not been answered yet.',
+        kids: [vitalsCard] },
+      { key: 'history', title: walkIn ? 'Health questions & history' : 'Health history', short: walkIn ? 'Health questions' : 'Health history',
+        hint: readOnly ? 'The patient’s health history.'
+          : walkIn ? 'Ask the medical and dental questions, then go through the history with the patient.'
+            : 'Go through the history with the patient — mark it reviewed, or correct it with Edit.',
+        kids: [healthSlot, historySlot] },
+      { key: 'signoff', title: 'Sign off',
+        hint: readOnly || signedOff ? 'Where the patient was sent.'
+          : !(tr.route && ROUTES[tr.route]) ? 'Choose the station the patient goes to next — choosing it signs them off.'
+            : `Check where the patient goes next, then sign off.${signNeeds.length ? ` Sign-off needs ${signNeeds.join(', and ')}.` : ''}`,
+        kids: [nextStep] },
+    ], { label: 'Vitals steps' });
+    // The bar is the chart's last child rather than inside its step: a sticky
+    // bar only sticks within its parent, and this one stays at the foot of the
+    // screen all the way down — and at the end of the chart it sits right
+    // under the Sign off heading, as that step's content.
+    steps.node.append(nextStep);
+    refreshSteps();
+
+    const page = el('div', { class: 'emt-chart' }, [
+      el('div', { class: 'view-head chart-head' }, [
         el('div', {}, [
           el('button', { class: 'btn btn--ghost btn--sm', onClick: () => queue() }, [icon('back', { size: 15 }), t('common.back')]),
           el('h1', {}, [`${p.first_name || ''} ${p.last_name || ''}`.trim() || '—']),
@@ -573,51 +681,23 @@ export function renderEmt(ctx, params = {}) {
             [p.age != null ? `${p.age} yrs` : null, p.gender || null].filter(Boolean).join(' · ') || '—',
           ]),
         ]),
-        statusPill(p.status, p),
+        el('div', { class: 'emt-head-side' }, [statusPill(p.status, p), band]),
       ]),
 
+      // Above the steps: what to watch for is never scrolled past.
       thinnerSlot,
 
       // Signed off and locked: said at the top, with who locked it; an
       // administrator can unlock it from here.
       lockBanner(p, { onChanged: () => detail(id) }),
 
-      // The band, with a reprint: a torn or missing band otherwise strands the
-      // patient at every later station, which all key off the scan.
-      el('details', { class: 'collapse', style: 'margin-top:var(--space-4)' }, [
-        el('summary', {}, [
-          el('span', {}, [icon('scan', { size: 15 }), ' Wristband']),
-          el('span', { class: 'mono subtle' }, [p.patient_code || '—']),
-        ]),
-        el('div', { class: 'collapse-body' }, [
-          wristbandLabel(p),
-          el('button', { class: 'btn btn--ghost btn--sm', style: 'margin-top:var(--space-3)', onClick: () => printWristband(p) },
-            [icon('print', { size: 15 }), 'Print wristband']),
-        ]),
-      ]),
+      steps.node,
+    ]);
+    // The band's label closes again on a tap anywhere else on the screen.
+    page.addEventListener('click', (e) => { if (band.open && !band.contains(e.target)) band.open = false; });
 
-      el('div', { class: 'card', style: 'margin-top:var(--space-4)' }, [
-        el('div', { class: 'card-title' }, [icon('syringe', { size: 15 }), t('intake.vitalsTitle')]),
-        el('div', { class: 'vitals-grid' }, [
-          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, [t('intake.bpSys')]), sys]),
-          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, [t('intake.bpDia')]), dia]),
-          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, [t('intake.hr')]), hr]),
-          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Blood sugar']), glu]),
-          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Respiration']), resp]),
-        ]),
-        bpWarn,
-        recheckSection,
-        lastRecorded,
-        bloodThinnerLine,
-        readOnly ? null : el('button', { class: 'btn btn--soft btn--block', style: 'margin-top:var(--space-3)', onClick: save }, [icon('save', { size: 16 }), 'Save vitals']),
-      ]),
-
-      healthSlot,
-
-      historySlot,
-
-      nextStep,
-    ]));
+    clear(root);
+    root.append(page);
     refreshBpHighlight(); // paint a stored high reading red on open
   }
 }
