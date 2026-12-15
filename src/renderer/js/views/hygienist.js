@@ -6,10 +6,12 @@ import { SignaturePad } from '../components/signature.js';
 import { Odontogram } from '../components/odontogram.js';
 import { patientInfoPanel } from '../components/patientHistory.js';
 import { lockBanner } from '../components/recordLock.js';
-import { bloodThinnerText } from '../medFlags.js';
+import { bloodThinnerText, bpStatus } from '../medFlags.js';
+import { medicalDisplay } from '../medicalHistory.js';
 import { store } from '../store.js';
 import { statusPill } from './dashboard.js';
 import { scanBox } from '../components/wristband.js';
+import { chartSteps, glanceCard } from '../components/chartLayout.js';
 import { sortedByWait, waitCell, waitOrderNote, arrivedAt } from '../waitTimes.js';
 import { toothList } from '../../i18n/dentalLists.js';
 
@@ -146,7 +148,9 @@ export function renderHygienist(ctx, params = {}) {
     const quadDetail = el('input', { class: 'input input--sm', placeholder: 'Quadrant(s) e.g. UR, LL', value: cleanState.quad_detail || '', style: cleanState.quad_deep_scaling ? '' : 'display:none' });
     const bulkSel = el('select', { class: 'input input--sm', style: 'max-width:120px' },
       QUADRANTS.map(([q, l]) => el('option', { value: q }, [l])));
-    const bulkClean = el('div', { class: 'inline-row', style: 'margin-top:8px;align-items:center;gap:8px' }, [
+    // Above the chart, not under it: marking a whole quadrant is the quick way,
+    // and it used to sit below a chart a screen tall.
+    const bulkClean = el('div', { class: 'inline-row hyg-bulk' }, [
       el('span', { class: 'field-label' }, ['Bulk clean quadrant']),
       bulkSel,
       el('button', { class: 'btn btn--soft btn--sm', type: 'button', disabled: locked ? 'disabled' : null, onClick: () => {
@@ -177,7 +181,9 @@ export function renderHygienist(ctx, params = {}) {
     const hygName = el('input', { class: 'input', placeholder: 'Printed name',
       value: ((locked || amending) ? (storedName || (me ? me.full_name : '')) : ((me && me.full_name) || storedName)),
       disabled: locked ? 'disabled' : null });
-    const sigPad = SignaturePad();
+    // A signature drawn or cleared ticks the Sign off step (set up below).
+    let onSigChange = () => {};
+    const sigPad = SignaturePad({ onChange: () => onSigChange() });
 
     // Build a full treatment payload that PRESERVES the doctor's fillings/
     // extractions/anesthetic and only rewrites the cleaning + sign-off fields.
@@ -271,110 +277,236 @@ export function renderHygienist(ctx, params = {}) {
       } catch (e) { toast(e.message, 'error'); }
     }
 
-    const thinnerSlot = el('div', {});
+    // A cleaning completed to "sign later" is signed without a chart save,
+    // which would move the patient (or, once they are checked out, be
+    // refused): its signature and nothing else.
+    async function signCleaning() {
+      const name = hygName.value.trim();
+      const sig = sigPad.getDataUrl();
+      if (!name) { toast('Enter the hygienist’s printed name — a treatment note has to say who provided the care.', 'error'); hygName.focus(); return; }
+      if (!sig) { toast('Sign in the box above first.', 'error'); return; }
+      try { await api.signTreatment(id, { provider_name: name, provider_signature: sig }); toast('Cleaning signed', 'success'); detail(id); }
+      catch (e) { toast(e.message, 'error'); }
+    }
+
+    /* ---------- render ----------
+       v0.0.27: the chart as four steps under a step bar (chartLayout.js) —
+       Review, Cleaning performed, Teeth cleaned, Sign off — in place of a
+       chart a screen tall at the top, the cleaning under it, the whole history
+       open below that and the sign-off off to one side. Every field and
+       button is the one it was; the station's buttons are in the bar at the
+       foot of the screen, where they stay while the chart scrolls. */
+
+    // The blood-thinner alert (reconciled the SAME way as EMT/dentist/PDF) —
+    // the hygienist can transfer to the dentist for an extraction, so surface
+    // it. Above the steps, so it is never scrolled past. Repainted when the
+    // history is corrected from the patient panel.
+    const thinnerSlot = el('div', { class: 'hyg-alerts' });
     function paintThinner() {
       const bt = bloodThinnerText(p);
       thinnerSlot.replaceChildren(...(bt.level === 'danger'
-        ? [el('div', { class: 'card', style: 'border-left:3px solid var(--danger);display:flex;gap:8px;align-items:center;padding:10px 12px;margin-bottom:12px' }, [icon('alert', { size: 16 }), el('span', {}, [bt.text])])]
+        ? [el('div', { class: 'banner banner--alert' }, [icon('alert', { size: 16 }), el('span', {}, [bt.text])])]
         : []));
     }
     paintThinner();
 
+    // Health at a glance: what to watch for before scaling, read from the
+    // record (the same readings every station uses), the full history folded
+    // underneath it. A red value is a flag on the record; amber, an answer
+    // the patient was unsure of.
+    const upFirst = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+    function healthGlance() {
+      const md = medicalDisplay(p.medical_history, 'en');
+      const bt = bloodThinnerText(p);
+      const consented = (p.consents || []).some((c) => c.type === 'general');
+      return glanceCard({
+        className: 'hyg-glance',
+        rows: [
+          { label: 'Allergies', value: md.allergySummary,
+            tone: md.allergies.length || md.allergyStatus === 'yes' ? 'danger' : md.allergyStatus === 'unsure' ? 'warn' : null },
+          // The one shared blood-thinner line, without its "Blood thinners:" label.
+          { label: 'Blood thinners', value: upFirst(bt.text.replace(/^Blood thinners:\s*/, '')),
+            tone: bt.level === 'danger' ? 'danger' : bt.level === 'ok' ? 'ok' : null },
+          { label: 'Conditions', value: md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? 'None (reviewed)' : 'None reported'),
+            tone: md.yes.some((c) => c.flag) ? 'danger' : null },
+          md.unsure.length ? { label: 'Unsure', value: md.unsure.map((c) => c.label).join(', '), tone: 'warn' } : null,
+          { label: 'Medications', value: md.meds.map((m) => m.name).join(', ') || (md.medsNone ? 'None (reviewed)' : 'None reported') },
+          { label: 'Consent', value: consented ? 'Signed' : 'Missing', tone: consented ? null : 'warn' },
+        ],
+      });
+    }
+    let glanceNode = healthGlance();
+    function paintGlance() { const next = healthGlance(); glanceNode.replaceWith(next); glanceNode = next; }
+
+    // The vitals taken at Vitals, beside it: a blood pressure over the
+    // hypertensive-crisis line shows red, as on every other screen (bpStatus).
+    function vitalsGlance() {
+      const has = (v) => v != null && v !== '';
+      const reading = (s, d) => {
+        const high = bpStatus(s, d).high;
+        return `${has(s) ? s : '—'}/${has(d) ? d : '—'}${high ? ' — HIGH' : ''}`;
+      };
+      const hasBp = has(tr.bp_systolic) || has(tr.bp_diastolic);
+      const rechecks = Array.isArray(tr.bp_rechecks) ? tr.bp_rechecks : [];
+      const card = glanceCard({
+        title: 'Vitals',
+        className: 'hyg-vitals',
+        rows: [
+          { label: 'Blood pressure', value: hasBp ? reading(tr.bp_systolic, tr.bp_diastolic) : '',
+            tone: bpStatus(tr.bp_systolic, tr.bp_diastolic).high ? 'danger' : null },
+          rechecks.length ? { label: 'Re-checks', value: rechecks.map((r) => reading(r.bp_systolic, r.bp_diastolic)).join(', '),
+            tone: rechecks.some((r) => bpStatus(r.bp_systolic, r.bp_diastolic).high) ? 'danger' : null } : null,
+          { label: 'Heart rate', value: has(tr.heart_rate) ? String(tr.heart_rate) : '' },
+          has(tr.glucose) ? { label: 'Blood sugar', value: `${tr.glucose} mg/dL` } : null,
+          has(tr.respiration) ? { label: 'Respiration', value: `${tr.respiration}/min` } : null,
+          p.vitals_by_name ? { label: 'Recorded by', value: p.vitals_by_name } : null,
+        ],
+      });
+      const title = card.querySelector('.card-title');
+      if (title && title.firstChild) title.replaceChild(icon('syringe', { size: 15 }), title.firstChild);
+      return card;
+    }
+
+    // The patient panel: the whole history, folded under the glance — read
+    // it, and correct it (the hygienist is often the one the patient tells
+    // about a new medication). It saves in place; the cleaning is not
+    // re-rendered, and the glance and the alert follow the correction.
+    const historyPanel = patientInfoPanel(p, {
+      priorVisits,
+      title: `Full patient health history${priorVisits.length ? ` · ${priorVisits.length} prior visit(s)` : ''}`,
+      onSaved: (np) => { p = np; paintThinner(); paintGlance(); },
+    });
+
+    const cleaningCard = el('div', { class: 'card' }, [
+      el('div', { class: 'card-title' }, [icon('sparkle', { size: 15 }), 'Cleaning performed']),
+      chipRow,
+      el('div', { class: 'hyg-quad-detail' }, [quadDetail]),
+      el('label', { class: 'field hyg-notes' }, [el('span', { class: 'field-label' }, ['Notes']), notes]),
+    ]);
+
+    // The odontogram in its own full-width card (D7), so the .odo-arch SVG
+    // (min-width 680px) has room to render at full size.
+    const teethCard = el('div', { class: 'card' }, [
+      el('div', { class: 'card-title' }, [icon('tooth', { size: 15 }), 'Odontogram — tap teeth cleaned']),
+      bulkClean,
+      odo.node,
+    ]);
+
+    const finished = p.status === 'completed' || p.status === 'dismissed';
+    // Completed to "sign later" and still unsigned: only its signature is asked for.
+    const signLater = !locked && !amending && finished && !tx.provider_signature;
+    const signoffCard = el('div', { class: 'card hyg-signoff' }, [
+      el('div', { class: 'card-title' }, [icon('pen', { size: 15 }), 'Sign off']),
+      el('div', { class: 'hyg-signoff-grid' }, [
+        el('div', { class: 'hyg-signoff-who' }, [
+          el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Hygienist (printed name)']), hygName]),
+          tx.completed_at ? el('p', { class: 'subtle small' }, [`Completed by ${p.completed_by_name || tx.provider_name || '—'} · ${fmtWhen(tx.completed_at)}`]) : null,
+          !locked && !amending && !signLater && waitingForChair
+            ? el('p', { class: 'subtle small hyg-signoff-note' }, ['Waiting for a treatment chair — the treating dentist signs off and locks the record once their treatment is done.'])
+            : null,
+        ]),
+        el('div', { class: 'hyg-signoff-sig' }, [
+          // Locked: the signature it was signed off with, not an empty pad.
+          locked ? el('div', { class: 'sigpad-hint' }, ['Signature']) : null,
+          locked
+            ? (tx.provider_signature ? el('img', { class: 'sig-locked', src: tx.provider_signature, alt: 'Signature on file' }) : el('span', { class: 'subtle' }, ['—']))
+            : sigPad.node,
+        ]),
+      ]),
+    ]);
+
+    // The station's actions, in the bar at the foot of the screen. Which one
+    // leads follows where the patient is: a patient waiting for a treatment
+    // chair has their cleaning saved and keeps their place (the data layer
+    // refuses a sign-off from here, so none is offered); everyone else is
+    // marked complete, with the optional lock beside it.
+    function actionBar() {
+      if (locked) return null;
+      const btn = (cls, ic, label, onClick, title) => el('button', { class: `btn ${cls}`, type: 'button', title: title || null, onClick }, [icon(ic, { size: 16 }), label]);
+      // Not while the record is unlocked only to correct a finished visit —
+      // that is not a patient waiting to be moved on.
+      const transfer = amending ? null : btn('btn--ghost hyg-transfer', 'tooth', 'Transfer to Dental Triage', transferToDentist, 'Send to Dental Triage for restorative work');
+      let kids;
+      if (signLater) {
+        kids = [
+          el('span', { class: 'subtle small' }, ['Completed without a signature — sign above, then:']),
+          btn('btn--primary', 'pen', 'Sign the cleaning', signCleaning),
+        ];
+      } else if (amending) {
+        // Correcting a finished visit: save the correction (the patient
+        // stays where they are), then sign it off and lock it again.
+        kids = [
+          btn('btn--ghost', 'save', 'Save amendment', () => save(false)),
+          btn('btn--primary', 'lock', 'Re-sign & lock', () => save('lock')),
+        ];
+      } else {
+        kids = [
+          btn('btn--ghost', 'save', 'Save cleaning', () => save(false)),
+          waitingForChair ? null : btn('btn--ghost', 'lock', 'Sign off & lock (optional)', () => save('lock')),
+          waitingForChair
+            ? btn('btn--primary', 'checkCircle', 'Save cleaning — patient still waiting for a chair', () => save('waiting'))
+            : btn('btn--primary', 'checkCircle', 'Mark cleaning complete', () => save('complete'), alsoDoctor ? 'Doctor work is pending — normally the provider finishes' : ''),
+        ];
+      }
+      return el('div', { class: 'chart-actions-bar hyg-actions' }, [transfer, ...kids]);
+    }
+
+    const signoffHint = locked ? 'The record as it was signed off.'
+      : amending ? 'Correcting a signed-off record: sign again, then save or re-sign in the bar at the foot of the screen.'
+      : signLater ? 'Completed without a signature — sign here, then Sign the cleaning in the bar at the foot of the screen.'
+      : 'Your printed name and signature — then the next step, in the bar at the foot of the screen.';
+    const steps = chartSteps([
+      { key: 'review', title: 'Review', hint: 'What to watch for before you start. The full history opens below.', kids: [
+        el('div', { class: 'chart-duo hyg-review' }, [glanceNode, vitalsGlance()]),
+        historyPanel,
+      ] },
+      { key: 'cleaning', title: 'Cleaning performed', short: 'Cleaning',
+        hint: locked ? 'What was done at this visit.' : 'Tap each one done at this visit, and add any notes.', kids: [cleaningCard] },
+      { key: 'teeth', title: 'Teeth cleaned', short: 'Teeth',
+        hint: locked ? 'The teeth cleaned at this visit.' : 'Tap each tooth cleaned, or mark a whole quadrant at once.', kids: [teethCard] },
+      { key: 'signoff', title: 'Sign off', hint: signoffHint, kids: [signoffCard] },
+    ], { label: 'Cleaning chart steps' });
+
+    // What each step holds, kept up to date as the chart is filled in: the
+    // cleanings ticked, the teeth tagged, and whether it is signed.
+    // (The signature on file counts as long as the printed name is the one it
+    // was given under — as the save sees it — except on a corrected record,
+    // which is re-signed afresh.)
+    const keepsStoredSig = () => !amending && !!tx.provider_signature && (hygName.value.trim() || storedName || null) === (storedName || null);
+    function refreshSteps() {
+      const nClean = CLEANING_OPTS.filter(([k]) => cleanState[k]).length;
+      steps.setState('cleaning', { done: nClean > 0, count: nClean });
+      steps.setState('teeth', { done: teeth.size > 0, count: teeth.size });
+      steps.setState('signoff', { done: locked || !sigPad.isEmpty() || keepsStoredSig() });
+    }
+    let stepsQueued = false;
+    const queueSteps = () => { if (stepsQueued) return; stepsQueued = true; setTimeout(() => { stepsQueued = false; refreshSteps(); }, 0); };
+    ['input', 'change', 'click'].forEach((type) => steps.node.addEventListener(type, queueSteps));
+    onSigChange = queueSteps;
+    refreshSteps();
+
     // mount() clears and skips null children — the conditional banners below
     // would otherwise render as literal "null" text via native append().
-    // LAYOUT (D7): the odontogram gets its OWN full-width card (like provider.js)
-    // so the .odo-arch SVG (min-width 680px) has room to render at full size —
-    // it is NOT boxed into a narrow .split column. Reads top-to-bottom:
-    // header/banners → full-width Odontogram → cleaning options → split for the
-    // secondary sign-off + collapsed patient history.
     mount(root,
-      el('div', { class: 'view-head' }, [
+      el('div', { class: 'view-head chart-head' }, [
         el('div', {}, [
           el('button', { class: 'btn btn--ghost btn--sm', onClick: () => queue() }, [icon('back', { size: 15 }), t('common.back')]),
           el('h1', {}, [`${p.first_name} ${p.last_name}`]),
-          el('p', { class: 'view-sub' }, [`${p.age != null ? p.age + ' yrs · ' : ''}${p.gender || ''}`]),
+          // Joined from what is known, so a blank gender is not a stray "·".
+          el('p', { class: 'view-sub' }, [[p.age != null ? p.age + ' yrs' : null, p.gender || null].filter(Boolean).join(' · ')]),
         ]),
-        el('div', { class: 'inline-row', style: 'align-items:center;gap:8px' }, [
-          // Not while the record is locked, or unlocked only to correct a
-          // finished visit — neither is a patient waiting to be moved on.
-          locked || amending ? null : el('button', { class: 'btn btn--soft btn--sm', onClick: transferToDentist, title: 'Send to Dental Triage for restorative work' }, [icon('tooth', { size: 15 }), 'Transfer to Dental Triage']),
-          statusPill(p.status, p),
-        ]),
+        el('div', { class: 'inline-row', style: 'align-items:center;gap:8px;margin-top:0' }, [statusPill(p.status, p)]),
       ]),
 
       // Signed off and locked (who, when; Unlock for an administrator), or
       // unlocked by an administrator to be amended (who, when, why).
       lockBanner(p, { onChanged: () => detail(id) }),
       alsoDoctor && !locked ? el('div', { class: 'banner banner--info' }, [icon('tooth', { size: 16 }), 'This patient is also flagged for the doctor (extraction/filling). Save your cleaning and leave sign-off to the provider.']) : null,
+      thinnerSlot,
 
-      // FULL-WIDTH odontogram card — spans the whole view, outside any .split.
-      el('div', { class: 'card' }, [
-        el('div', { class: 'card-title' }, [icon('tooth', { size: 15 }), 'Odontogram — tap teeth cleaned']),
-        odo.node, bulkClean,
-      ]),
+      steps.node,
 
-      // Cleaning options — full width, directly under the odontogram.
-      el('div', { class: 'card' }, [
-        el('div', { class: 'card-title' }, [icon('sparkle', { size: 15 }), 'Cleaning performed']),
-        chipRow,
-        el('div', { style: 'margin-top:8px;max-width:280px' }, [quadDetail]),
-        el('label', { class: 'field', style: 'margin-top:10px' }, [el('span', { class: 'field-label' }, ['Notes']), notes]),
-      ]),
-
-      // Secondary content — sign-off + collapsed patient history in a .split.
-      el('div', { class: 'split' }, [
-        el('div', { class: 'col col--wide' }, [
-          // Blood-thinner alert (reconciled the SAME way as EMT/dentist/PDF) — the
-          // hygienist can transfer to the dentist for an extraction, so surface it.
-          // Repainted when the history is corrected from the panel below.
-          thinnerSlot,
-          // The patient panel, open: read it before scaling, and correct it —
-          // the hygienist is often the one the patient tells about a new
-          // medication. It saves in place; the cleaning above is not re-rendered.
-          patientInfoPanel(p, {
-            priorVisits,
-            open: true,
-            onSaved: (np) => { p = np; paintThinner(); },
-          }),
-        ]),
-        el('div', { class: 'col' }, [
-          el('div', { class: 'card' }, [
-            el('div', { class: 'card-title' }, [icon('pen', { size: 15 }), 'Sign off']),
-            el('label', { class: 'field' }, [el('span', { class: 'field-label' }, ['Hygienist (printed name)']), hygName]),
-            el('div', { style: 'margin-top:8px' }, [sigPad.node]),
-            tx.completed_at ? el('p', { class: 'subtle small', style: 'margin-top:6px' }, [`Completed by ${p.completed_by_name || tx.provider_name || '—'} · ${fmtWhen(tx.completed_at)}`]) : null,
-            // A cleaning completed to "sign later" is signed without a chart
-            // save, which would move the patient (or, once they are checked
-            // out, be refused): its signature and nothing else.
-            !locked && !amending && (p.status === 'completed' || p.status === 'dismissed') && !tx.provider_signature
-              ? el('div', { class: 'action-stack', style: 'margin-top:10px' }, [
-                el('p', { class: 'subtle small' }, ['Completed without a signature — sign above, then:']),
-                el('button', { class: 'btn btn--primary btn--block', type: 'button', onClick: async () => {
-                  const name = hygName.value.trim();
-                  const sig = sigPad.getDataUrl();
-                  if (!name) { toast('Enter the hygienist’s printed name — a treatment note has to say who provided the care.', 'error'); hygName.focus(); return; }
-                  if (!sig) { toast('Sign in the box above first.', 'error'); return; }
-                  try { await api.signTreatment(id, { provider_name: name, provider_signature: sig }); toast('Cleaning signed', 'success'); detail(id); }
-                  catch (e) { toast(e.message, 'error'); }
-                } }, [icon('pen', { size: 16 }), 'Sign the cleaning']),
-              ])
-            : locked ? null : amending ? el('div', { class: 'action-stack', style: 'margin-top:10px' }, [
-              // Correcting a finished visit: save the correction (the patient
-              // stays where they are), then sign it off and lock it again.
-              el('button', { class: 'btn btn--primary btn--block', onClick: () => save('lock') }, [icon('lock', { size: 16 }), 'Re-sign & lock']),
-              el('button', { class: 'btn btn--ghost btn--block', onClick: () => save(false) }, [icon('save', { size: 16 }), 'Save amendment']),
-            ]) : el('div', { class: 'action-stack', style: 'margin-top:10px' }, [
-              el('button', { class: 'btn btn--ghost btn--block', onClick: () => save(false) }, [icon('save', { size: 16 }), 'Save cleaning']),
-              waitingForChair
-                ? el('button', { class: 'btn btn--primary btn--block', onClick: () => save('waiting') }, [icon('checkCircle', { size: 16 }), 'Save cleaning — patient still waiting for a chair'])
-                : el('button', { class: 'btn btn--primary btn--block', title: alsoDoctor ? 'Doctor work is pending — normally the provider finishes' : '', onClick: () => save('complete') }, [icon('checkCircle', { size: 16 }), 'Mark cleaning complete']),
-              waitingForChair
-                ? el('p', { class: 'subtle small' }, ['Waiting for a treatment chair — the treating dentist signs off and locks the record once their treatment is done.'])
-                : el('button', { class: 'btn btn--ghost btn--block', onClick: () => save('lock') }, [icon('lock', { size: 16 }), 'Sign off & lock (optional)']),
-            ]),
-          ]),
-        ]),
-      ]),
+      actionBar(),
     );
   }
 }

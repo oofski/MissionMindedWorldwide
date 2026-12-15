@@ -1769,8 +1769,15 @@ async function main() {
     log(/Medical history/i.test(htxt), 'v1.5.26: the hygienist screen shows the medical history section');
     log(/Diabetes/i.test(htxt) && /High blood pressure/i.test(htxt), 'v1.5.26: the hygienist sees the patient\'s conditions');
     log(/Penicillin/i.test(htxt) && /Sulfa/i.test(htxt), 'v1.5.26: the hygienist sees allergies, including a typed-in one');
-    const panel = hv.querySelector('details.collapse');
-    log(!!panel && panel.hasAttribute('open'), 'v1.5.26: the history is open by default, not hidden behind a toggle');
+    // v0.0.27: the cleaning chart leads with the health at a glance — the
+    // conditions and every allergy, a typed-in one too, outside any fold — and
+    // the full history is folded under it, as on the Dental Triage chart.
+    const glanceH = hv.querySelector('.chart-glance');
+    const panel = hv.querySelector('details.collapse.patient-info');
+    log(!!glanceH && !glanceH.closest('details') && /Diabetes/i.test(glanceH.textContent) && /High blood pressure/i.test(glanceH.textContent)
+      && /Penicillin/i.test(glanceH.textContent) && /Sulfa/i.test(glanceH.textContent)
+      && !!panel && !!panel.closest('[data-phase="review"]'),
+      'v1.5.26: the conditions and allergies are not hidden behind a toggle — at a glance first, with the full history folded under them');
   }
 
   // ---- v1.6.0: export as a spreadsheet, restore it, and purge PHI ----
@@ -9060,9 +9067,12 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     await as('hygienist');
     const hygP = mkC('Hana', 'Hygiene', { route: 'hygienist' });
     const hyg = await viewC('hygienist.js', 'renderHygienist', { id: hygP.id });
+    // v0.0.27: folded under the health at a glance in the chart's Review step
+    // (it was open by default); still the first panel, still editable.
     const hygPanel = hyg.querySelector('details.collapse');
-    log(!!hygPanel && hygPanel.classList.contains('patient-info') && hygPanel.hasAttribute('open') && !!cardOf(hygPanel, 'medical_history').querySelector('.card-edit'),
-      'Hygienist: the patient panel is still the first, open panel, and the hygienist may correct the history from it');
+    log(!!hygPanel && hygPanel.classList.contains('patient-info') && !!hygPanel.closest('[data-phase="review"]')
+      && !!hyg.querySelector('[data-phase="review"] .chart-glance') && !!cardOf(hygPanel, 'medical_history').querySelector('.card-edit'),
+      'Hygienist: the patient panel is still the first panel, under the health at a glance, and the hygienist may correct the history from it');
     const hyAm = mkC('Hugo', 'Hygamend', { route: 'hygienist' });
     db.saveTreatment(signInAdmin(), hyAm.id, { provider_name: 'Hy Gienist', provider_signature: 'data:,before', cleaning: { prophy: true } }, 'lock');
     db.unlockRecord(signInAdmin(), hyAm.id, 'Add a note');
@@ -10585,6 +10595,20 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     log(btnsH.includes('Mark cleaning complete') && btnsH.includes('Sign off & lock (optional)')
       && !btnsH.includes('Save cleaning — patient still waiting for a chair') && !/the treating dentist signs off and locks the record/.test(hyH.textContent),
       'fix pass: for a patient not waiting for a chair the hygienist\'s complete and sign-off are offered as before');
+    // v0.0.27: the cleaning chart as four steps, with the station's buttons
+    // (the transfer to Dental Triage among them) in the bar at the foot, and
+    // the step bar counting what is ticked.
+    const barH = hyH.querySelector('.chart-actions-bar');
+    const barBtnsH = barH ? buttonsOf(barH) : [];
+    const phasesH = Array.from(hyH.querySelectorAll('.chart-phase-title')).map((x) => x.textContent);
+    const chipH = Array.from(hyH.querySelectorAll('.chip-btn')).find((b) => b.textContent === 'Adult prophy');
+    if (chipH) chipH.click();
+    await settle();
+    const badgeH = hyH.querySelector('.chart-stepnav-link[data-phase="cleaning"] .chart-stepnav-badge');
+    log(JSON.stringify(phasesH) === JSON.stringify(['Review', 'Cleaning performed', 'Teeth cleaned', 'Sign off'])
+      && ['Transfer to Dental Triage', 'Save cleaning', 'Sign off & lock (optional)', 'Mark cleaning complete'].every((x) => barBtnsH.includes(x))
+      && !!badgeH && badgeH.textContent === '1',
+      'v0.0.27 cleanings: the chart is Review, Cleaning performed, Teeth cleaned and Sign off; its buttons are in the bar at the foot, and the Cleaning step counts what is ticked');
     hyH.remove();
 
     // A chart does not refresh while it is open, and the cleaning station's

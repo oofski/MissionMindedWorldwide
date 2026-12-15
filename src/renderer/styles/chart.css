@@ -100,6 +100,29 @@
 /* === end station: dental-triage === */
 
 /* === station: cleanings === */
+/* Review: the health at a glance, the wider, beside the vitals; one under the
+   other on a narrow screen. The full history folds underneath, full width. */
+.chart-duo.hyg-review{ grid-template-columns:minmax(0,3fr) minmax(0,2fr); }
+@media (max-width: 1100px){ .chart-duo.hyg-review{ grid-template-columns:minmax(0,1fr); } }
+.hyg-review .chart-glance-grid dd{ overflow-wrap:anywhere; }
+
+/* Teeth cleaned: marking a whole quadrant, above the chart. */
+.hyg-bulk{ margin:0 0 14px; padding:10px 14px; gap:10px; background:var(--surface-sunken); border-radius:var(--radius-md); }
+
+/* Cleaning performed. */
+.hyg-quad-detail{ margin-top:10px; max-width:280px; }
+.hyg-notes{ margin:14px 0 0; }
+
+/* Sign off: who signs, beside the signature, on a wide screen. */
+.hyg-signoff-grid{ display:grid; grid-template-columns:minmax(220px, 320px) minmax(0,1fr); gap:var(--space-4) 26px; align-items:start; }
+.hyg-signoff-who .field{ margin-bottom:0; }
+.hyg-signoff-who p{ margin:10px 0 0; }
+.hyg-signoff-sig .sigpad{ margin-top:0; }
+.hyg-signoff-sig .sig-locked{ margin-top:0; }
+@media (max-width: 900px){ .hyg-signoff-grid{ grid-template-columns:minmax(0,1fr); } }
+
+/* The station's bar: the transfer to Dental Triage set apart, on the left. */
+.hyg-actions .hyg-transfer{ margin-right:auto; }
 /* === end station: cleanings === */
 
 /* === station: vitals === */
