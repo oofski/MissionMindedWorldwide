@@ -163,7 +163,9 @@ export function renderCheckout(ctx, params = {}) {
     return 'the visit is not finished yet.';
   }
 
-  async function detail(id) {
+  // `at`: a step to bring into view once the record is drawn — after the
+  // survey, the record comes back at the step that follows it.
+  async function detail(id, { at } = {}) {
     ctx.setDetail && ctx.setDetail(true);
     const p = await api.getPatient(id);
     const tx = p.treatment || {};
@@ -237,9 +239,11 @@ export function renderCheckout(ctx, params = {}) {
           // moved back to check-out in one piece.
           surveyDone ? null : el('p', { class: 'view-sub' }, [`${SURVEY_QUESTIONS.length} questions for MMW’s grant reporting. It is anonymous: the answers are only added to the clinic’s totals, never saved with the patient’s name or record. The patient can decline inside.`]),
         ]),
+        // From the record, the record comes back once the survey is saved
+        // (the queue's one-tap tick goes on to the queue, as before).
         st.anonymous ? null : el('button', {
           class: 'btn btn--lg ' + (surveyDone ? 'btn--ghost' : 'btn--primary'),
-          onClick: () => takeSurvey(p),
+          onClick: () => takeSurvey(p, { stay: true }),
         }, [icon('clipboard', { size: 16 }), surveyDone ? 'Exit survey — review or change answers' : 'Exit survey — hand the tablet to the patient']),
       ]),
     ]);
@@ -268,9 +272,9 @@ export function renderCheckout(ctx, params = {}) {
     const mark = (ic, text) => el('span', { class: 'co-ready-val' }, [icon(ic, { size: 15 }), text]);
     const visitRow = locked ? { value: mark('checkCircle', 'Provider signed off — record locked'), tone: 'ok' }
       : visitComplete ? { value: mark(unsigned ? 'alert' : 'checkCircle', unsigned ? 'Visit marked complete · not signed by the provider yet' : 'Visit marked complete'), tone: unsigned ? 'warn' : 'ok' }
-        // Checked out: early only when the record says so (the reason is
-        // kept), as the queue's "Left early" tag reads it.
-        : dismissed ? (p.left_early_reason ? { value: mark('alert', 'Left before the visit was finished'), tone: 'warn' } : { value: mark('checkCircle', 'Checked out') })
+        // Checked out: as the visit review above reads it, so the two
+        // never disagree on the same screen.
+        : dismissed ? { value: mark('alert', 'Left before the visit was finished'), tone: 'warn' }
           : { value: mark('alert', p.status === 'checked_in' ? 'Not finished' : 'Not finished — if they are leaving now, check them out and say why'), tone: 'danger' };
     const readyCard = glanceCard({
       title: 'Ready to check out?',
@@ -303,12 +307,29 @@ export function renderCheckout(ctx, params = {}) {
     steps.setState('survey', { done: surveyDone });
     steps.setState('checkout', { done: dismissed });
 
+    // When it is the survey that holds the button, the reason is also the way
+    // there: the survey sits below the visit review, out of sight on a small
+    // screen when the record opens. One tap brings step 2 up under the step
+    // bar, puts the keyboard on its button and marks the card for a moment.
+    const surveyHolds = !!whyNot && !surveyDone && p.status !== 'checked_in';
+    const toSurvey = () => {
+      steps.goTo('survey');
+      const b = surveyCard.querySelector('button');
+      if (b && typeof b.focus === 'function') b.focus({ preventScroll: true });
+      surveyCard.classList.remove('co-flash');
+      void surveyCard.offsetWidth; // restart the mark if tapped twice
+      surveyCard.classList.add('co-flash');
+      setTimeout(() => surveyCard.classList.remove('co-flash'), 1600);
+    };
+
     // The station's one action, kept at the foot of the screen — the climax:
     // last, prominent, on its own — with why it is waiting, when it is.
     const actionBar = el('div', { class: 'chart-actions-bar co-actions-bar' }, dismissed
       ? [el('div', { class: 'pill pill--neutral' }, [`Dismissed by ${p.dismissed_by_name || '—'} · ${fmtWhen(p.dismissed_at)}`])]
       : [
-        whyNot ? el('p', { class: 'view-sub co-bar-why' }, [icon('alert', { size: 14 }), el('span', {}, [whyNot])]) : null,
+        surveyHolds
+          ? el('button', { class: 'co-bar-why co-bar-why--link', type: 'button', onClick: toSurvey }, [icon('alert', { size: 14 }), el('span', {}, [whyNot])])
+          : whyNot ? el('p', { class: 'view-sub co-bar-why' }, [icon('alert', { size: 14 }), el('span', {}, [whyNot])]) : null,
         el('button', { class: 'btn btn--primary', type: 'button', disabled: canDismiss ? null : 'disabled', title: whyNot, onClick: () => dismiss(p) }, [icon('checkCircle', { size: 16 }), 'Verify & dismiss patient']),
       ]);
 
@@ -326,6 +347,15 @@ export function renderCheckout(ctx, params = {}) {
       steps.node,
       actionBar,
     );
+    if (at) whenLaidOut(root, () => steps.goTo(at));
+  }
+
+  // Once the record's images (the provider's signature) have their height,
+  // so a step brought into view lands where it will stay.
+  function whenLaidOut(node, fn) {
+    const imgs = Array.from(node.querySelectorAll('img')).filter((i) => !i.complete && typeof i.decode === 'function');
+    Promise.all(imgs.map((i) => i.decode().catch(() => {})))
+      .then(() => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => fn()) : fn()));
   }
 
   // After-care: the instructions the patient takes home, chosen from what was
@@ -417,7 +447,11 @@ export function renderCheckout(ctx, params = {}) {
   // Hand the device over. Resolves to the saved survey, or null if it was
   // closed without finishing — in which case nothing was written and the desk
   // can try again.
-  async function takeSurvey(p) {
+  // `stay`: taken from the record (opened from a queue row or a band scan as
+  // much as by link), so the record comes back, at the step after the survey,
+  // rather than the queue — the desk is part-way through checking this
+  // patient out. The queue's one-tap tick goes back to the queue, as before.
+  async function takeSurvey(p, { stay = false } = {}) {
     const full = p.exit_survey !== undefined ? p : await api.getPatient(p.id);
     const saved = await openExitSurvey(full, {
       // Open in the language the patient registered in, so the common case
@@ -426,7 +460,11 @@ export function renderCheckout(ctx, params = {}) {
       existing: full.exit_survey,
       stage: 'exit',
     });
-    if (saved) { if (params.id) detail(p.id); else queue(); }
+    if (saved) {
+      if (stay) detail(p.id, { at: 'aftercare' });
+      else if (params.id) detail(p.id);
+      else queue();
+    }
     return saved;
   }
 

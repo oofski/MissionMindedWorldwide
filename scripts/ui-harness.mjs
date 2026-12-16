@@ -10486,6 +10486,32 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
       && !coSt.querySelector('.chart-stepnav-link[data-phase="survey"]').classList.contains('is-done'),
       'v0.0.27 check-out: "Verify & dismiss patient" is in the bar at the foot, held until the survey — and the bar says why');
     coSt.remove();
+    // The survey sits below the visit review, out of sight on a small screen
+    // when the record opens, so the bar's reason is also the way there: one
+    // tap brings step 2 up under the step bar (the record's screen scrolls to
+    // it) and puts the keyboard on the survey's button. Same words as before.
+    {
+      const hostL = document.createElement('div'); hostL.className = 'main-scroll';
+      const scrolledL = [];
+      hostL.scrollTo = (o) => scrolledL.push(o);
+      hostL.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 1100, width: 1100, height: 800 });
+      document.body.append(hostL);
+      const vL = (await import('../src/renderer/js/views/checkout.js')).renderCheckout(ctxA, { id: pSt.id });
+      hostL.append(vL);
+      for (let i = 0; i < 10; i++) await tick();
+      const secL = vL.querySelector('.chart-phase[data-phase="survey"]');
+      secL.getBoundingClientRect = () => ({ top: 900, bottom: 1100, left: 0, right: 1100, width: 1100, height: 200 });
+      const whyL = vL.querySelector('.chart-actions-bar button.co-bar-why--link');
+      const svBtnL = btnSt(secL, /^Exit survey — hand the tablet to the patient$/);
+      if (whyL) whyL.click();
+      log(!!whyL && /^Take the exit survey first — the patient may decline it\.$/.test(whyL.textContent.trim())
+        && scrolledL.length === 1 && scrolledL[0].top === 888
+        && vL.querySelector('.chart-stepnav-link[data-phase="survey"]').classList.contains('is-current')
+        && !!svBtnL && document.activeElement === svBtnL && secL.querySelector('.co-survey').classList.contains('co-flash')
+        && db.getPatient(pSt.id).status === 'completed' && !db.getExitSurvey(pSt.id),
+        'v0.0.27 check-out: tapping the bar\'s "Take the exit survey first" brings the survey step into view and onto its button — and changes nothing on the record');
+      hostL.remove();
+    }
     db.saveExitSurvey(currentUser, pSt.id, { stage: 'exit', declined: true });
     coSt = await coStep();
     const barSt2 = coSt.querySelector('.chart-actions-bar');
@@ -10507,6 +10533,38 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     log(/^Dismissed by /.test((coSt.querySelector('.chart-actions-bar') || {}).textContent || '') && !btnSt(coSt, /^Verify & dismiss patient$/),
       'v0.0.27 check-out: a checked-out record says who dismissed them, in the bar, and offers no dismiss button');
     coSt.remove();
+    // Opened from the queue (a row, its "Open" button or a band scan — none of
+    // them passes an id), the survey taken from the record brings the record
+    // back at the step after it, with the bar's button open — not the queue,
+    // which would hide the rest of the walk-through. (The queue's one-tap tick
+    // still goes back to the queue: checked in "MMW survey" above.)
+    const pOq = newPt('Olive', 'Queueopen', 'en');
+    db.saveTreatment(currentUser, pOq.id, { extractions: [{ tooth: '19', types: ['simple'] }], provider_name: 'Dr. T' }, 'complete');
+    const coOq = (await import('../src/renderer/js/views/checkout.js')).renderCheckout(ctxA);
+    document.body.append(coOq);
+    for (let i = 0; i < 10; i++) await tick();
+    const rowOq = Array.from(coOq.querySelectorAll('tr')).find((r) => /Queueopen, Olive/.test(r.textContent));
+    const openOq = rowOq && btnSt(rowOq, /^Open/);
+    if (openOq) openOq.click();
+    for (let i = 0; i < 10; i++) await tick();
+    const recOq = /Olive Queueopen/.test((coOq.querySelector('h1') || {}).textContent || '');
+    const svBtnOq = btnSt(coOq, /^Exit survey — hand the tablet to the patient$/);
+    if (svBtnOq) svBtnOq.click();
+    for (let i = 0; i < 6; i++) await tick();
+    const svOq = document.querySelector('.survey-overlay');
+    const decOq = svOq && Array.from(svOq.querySelectorAll('button')).find((b) => /rather not/i.test(b.textContent));
+    if (decOq) decOq.click();
+    for (let i = 0; i < 12; i++) await tick();
+    await new Promise((r) => setTimeout(r, 80));
+    const barOq = coOq.querySelector('.chart-actions-bar');
+    const goOq = barOq && btnSt(barOq, /^Verify & dismiss patient$/);
+    log(!!openOq && recOq && !!decOq && (db.getExitSurvey(pOq.id) || {}).exit_status === 'declined'
+      && /Olive Queueopen/.test((coOq.querySelector('h1') || {}).textContent || '') && !coOq.querySelector('.tick-btn')
+      && !!goOq && !goOq.disabled && !document.querySelector('.survey-overlay')
+      && coOq.querySelector('.chart-stepnav-link[data-phase="aftercare"]').classList.contains('is-current')
+      && db.getPatient(pOq.id).status === 'completed',
+      'v0.0.27 check-out: opened from the queue, declining the survey from the record brings the record back at After-care with "Verify & dismiss patient" open in the bar');
+    coOq.remove();
     $all('.modal-overlay').forEach((o) => o.remove());
     if (evPrev) db.setActiveEvent(currentUser, evPrev);
   }

@@ -236,6 +236,22 @@
 .co-actions-bar{ min-height:64px; }
 .co-actions-bar .co-bar-why{ margin:0 auto 0 0; display:flex; align-items:center; gap:8px; min-width:0; flex:1 1 260px; color:var(--text-muted); }
 .co-actions-bar .co-bar-why .icon{ flex:none; color:var(--warning); }
+/* When the survey is what it waits for, the reason is a link to step 2. */
+.co-actions-bar .co-bar-why--link{
+  flex:0 1 auto; background:none; border:0; padding:6px 8px; margin-left:-8px; border-radius:var(--radius-sm);
+  font:inherit; font-size:var(--fs-sm); text-align:left; cursor:pointer; color:var(--cyan-deep);
+}
+.co-actions-bar .co-bar-why--link span{ text-decoration:underline; text-decoration-thickness:1px; text-underline-offset:3px; }
+.co-actions-bar .co-bar-why--link:hover{ background:var(--surface-hover); }
+.co-actions-bar .co-bar-why--link:hover span{ text-decoration-thickness:2px; }
+.co-actions-bar .co-bar-why--link:focus-visible{ outline:none; box-shadow:var(--focus-ring); }
+/* The survey card, marked for a moment when the bar's link brings it up. */
+.co-survey.co-flash{ animation:co-flash 1.4s var(--ease) 1; }
+@keyframes co-flash{
+  0%, 35%{ box-shadow:0 0 0 3px var(--cyan), var(--shadow-xs); }
+  100%{ box-shadow:0 0 0 0 transparent, var(--shadow-xs); }
+}
+@media (prefers-reduced-motion: reduce){ .co-survey.co-flash{ animation:none; outline:3px solid var(--cyan); } }
 .co-actions-bar > .btn{ min-height:42px; padding:0 22px; }
 @media (max-width: 900px){
   .co-survey-row > .btn{ width:100%; }
