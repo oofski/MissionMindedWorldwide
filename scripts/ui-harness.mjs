@@ -1770,14 +1770,16 @@ async function main() {
     log(/Diabetes/i.test(htxt) && /High blood pressure/i.test(htxt), 'v1.5.26: the hygienist sees the patient\'s conditions');
     log(/Penicillin/i.test(htxt) && /Sulfa/i.test(htxt), 'v1.5.26: the hygienist sees allergies, including a typed-in one');
     // v0.0.27: the cleaning chart leads with the health at a glance — the
-    // conditions and every allergy, a typed-in one too, outside any fold — and
-    // the full history is folded under it, as on the Dental Triage chart.
+    // conditions and every allergy, a typed-in one too, outside any fold —
+    // and the full history under it stays OPEN, as it has always been here.
     const glanceH = hv.querySelector('.chart-glance');
     const panel = hv.querySelector('details.collapse.patient-info');
+    log(!!panel && panel.hasAttribute('open'), 'v1.5.26: the history is open by default, not hidden behind a toggle');
     log(!!glanceH && !glanceH.closest('details') && /Diabetes/i.test(glanceH.textContent) && /High blood pressure/i.test(glanceH.textContent)
       && /Penicillin/i.test(glanceH.textContent) && /Sulfa/i.test(glanceH.textContent)
-      && !!panel && !!panel.closest('[data-phase="review"]'),
-      'v1.5.26: the conditions and allergies are not hidden behind a toggle — at a glance first, with the full history folded under them');
+      && !!panel && !!panel.closest('[data-phase="review"]')
+      && !!(glanceH.compareDocumentPosition(panel) & 4),
+      'v1.5.26: the conditions and allergies are not hidden behind a toggle — at a glance first, with the full history open under them');
     // The glance's rows as label → value. Every answer the history holds that
     // is not a plain No is among them, so none sits only in the fold.
     const glanceRows = (node) => {
@@ -1809,7 +1811,7 @@ async function main() {
     const gB = glanceRows(hvB);
     log(gB['Major surgery (6 mo)'] === 'Yes — Knee' && gB['Smokes / tobacco'] === 'Yes' && gB['Pregnant / nursing'] === 'Unsure'
       && !('Hospitalized (2 yrs)' in gB) && !('Under doctor\u2019s care' in gB) && gB.Medications === 'Metformin 500 mg (diabetes)' && gB['Blood thinners'] === 'No',
-      'v1.5.26: the glance shows major surgery and where, smoking, an older record\u2019s pregnancy answer and each medicine\u2019s dose and reason — a No stays in the full history');
+      'v1.5.26: the glance shows major surgery and where, smoking, an older record\u2019s pregnancy answer and each medicine\u2019s dose and reason — and does not repeat an answer of No');
     hvB.remove();
   }
 
@@ -6289,6 +6291,51 @@ process.stdout.write('\\n@@T@@'+JSON.stringify(out),()=>process.exit(0));
           && WT.queueSince({ status: 'completed', completed_at: 'D', routed_at: 'R' }) === 'D',
           'v0.0.26 wait times: a walk-in arrives at check-in, a pre-registered patient when the desk confirms them; each line is timed from when they joined it');
       }
+      /* v0.0.27: the Dental Triage chart as five steps; optional sections folded. */
+      {
+        const dt = mkB('Dora', 'Fivestep', 'dentist');
+        const pv = await view('provider.js', 'renderProvider', { id: dt.id });
+        const phases = Array.from(pv.querySelectorAll('.chart-phase')).map((s) => s.dataset.phase);
+        const navTxt = Array.from(pv.querySelectorAll('.chart-stepnav-link')).map((l) => l.querySelector('.chart-stepnav-label').textContent);
+        const inPhase = (sel, key) => { const n = pv.querySelector(sel); return !!n && !!n.closest(`[data-phase="${key}"]`); };
+        const fold = (title) => cardTitled(pv, title);
+        const glanceDT = pv.querySelector('.chart-glance');
+        log(JSON.stringify(phases) === JSON.stringify(['review', 'examine', 'treatment', 'notes', 'signoff'])
+          && JSON.stringify(navTxt) === JSON.stringify(['Review', 'Examine', 'Treatment', 'Referral & notes', 'Sign off'])
+          && /Dora Fivestep/.test(pv.querySelector('.chart-stepnav-who').textContent)
+          && !!glanceDT && inPhase('.chart-glance', 'review') && inPhase('.chart-glance details.patient-info', 'review')
+          && /Blood thinners:/.test(glanceDT.querySelector('.mini-hist').textContent)
+          && !!pv.querySelector('.chart-actions-bar') && !pv.querySelector('.chart-actions-bar').closest('.chart-phase'),
+          'v0.0.27 Dental Triage: five steps — Review, Examine, Treatment, Referral & notes, Sign off — named on a step bar that says whose chart it is; health at a glance (blood thinners too) first, the full history under it; the actions in the bar at the foot');
+        const rest = fold('Restorative'); const anes = fold('Anesthetic administered'); const refl = fold('Referral'); const clean = fold('Cleaning (usually done by the hygienist)');
+        const sumOf = (c) => (c && c.querySelector('.chart-fold-sum') ? c.querySelector('.chart-fold-sum').textContent : '');
+        log(rest && rest.tagName === 'DETAILS' && !rest.open && sumOf(rest) === 'None recorded'
+          && anes && anes.open && refl && !refl.open && sumOf(refl) === 'None' && clean && !clean.open,
+          'v0.0.27 Dental Triage: Restorative, Referral and Cleaning fold to one line saying what they hold; Anesthetic starts open');
+        // A summary follows what is entered.
+        rest.querySelector('input[type="checkbox"]').click();
+        await settle(4);
+        refl.querySelector('textarea').value = 'Needs a root canal';
+        refl.querySelector('textarea').dispatchEvent(new window.Event('input', { bubbles: true }));
+        await settle(4);
+        const restSum = sumOf(rest), refSum = sumOf(refl);
+        // A half-made referral is refused on save, and its card is opened to finish it.
+        refl.open = false;
+        btnIn(pv, /Save progress/).click();
+        await settle();
+        log(restSum === '1 recorded' && refSum === 'Not finished — choose where' && refl.open && toastTexts().some((m) => /Refer to/.test(m)),
+          'v0.0.27 Dental Triage: a folded card says what it holds as it is filled in, and a referral with nowhere ticked is refused with its card opened');
+        pv.remove();
+        // A record with treatment already on it opens those sections.
+        const dt2 = mkB('Rory', 'Restored', 'dentist');
+        db.saveTreatment(currentUser, dt2.id, { restorative: { recement: { on: true, tooth: '8' } }, referral_out: { to: ['endodontist'], urgency: '', tooth: '', reason: '' } }, false);
+        const pv2 = await view('provider.js', 'renderProvider', { id: dt2.id });
+        const rest2 = cardTitled(pv2, 'Restorative'), ref2 = cardTitled(pv2, 'Referral');
+        log(rest2.open && sumOf(rest2) === '1 recorded' && ref2.open && /Endodontist/i.test(sumOf(ref2)),
+          'v0.0.27 Dental Triage: a section that already holds something opens with the chart, saying what it holds');
+        pv2.remove();
+      }
+
       db.setActiveEvent(currentUser, ev26.id);
     }
 
@@ -9118,12 +9165,12 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     await as('hygienist');
     const hygP = mkC('Hana', 'Hygiene', { route: 'hygienist' });
     const hyg = await viewC('hygienist.js', 'renderHygienist', { id: hygP.id });
-    // v0.0.27: folded under the health at a glance in the chart's Review step
-    // (it was open by default); still the first panel, still editable.
+    // v0.0.27: under the health at a glance in the chart's Review step; still
+    // the first panel, still open, still editable.
     const hygPanel = hyg.querySelector('details.collapse');
-    log(!!hygPanel && hygPanel.classList.contains('patient-info') && !!hygPanel.closest('[data-phase="review"]')
+    log(!!hygPanel && hygPanel.classList.contains('patient-info') && hygPanel.hasAttribute('open') && !!hygPanel.closest('[data-phase="review"]')
       && !!hyg.querySelector('[data-phase="review"] .chart-glance') && !!cardOf(hygPanel, 'medical_history').querySelector('.card-edit'),
-      'Hygienist: the patient panel is still the first panel, under the health at a glance, and the hygienist may correct the history from it');
+      'Hygienist: the patient panel is still the first, open panel, under the health at a glance, and the hygienist may correct the history from it');
     const hyAm = mkC('Hugo', 'Hygamend', { route: 'hygienist' });
     db.saveTreatment(signInAdmin(), hyAm.id, { provider_name: 'Hy Gienist', provider_signature: 'data:,before', cleaning: { prophy: true } }, 'lock');
     // v0.0.27: a locked cleaning has no action bar and none of the station's

@@ -386,11 +386,14 @@ export function renderHygienist(ctx, params = {}) {
       return card;
     }
 
-    // The patient panel: the whole history, folded under the glance — read
-    // it, and correct it (the hygienist is often the one the patient tells
-    // about a new medication). It saves in place; the cleaning is not
+    // The patient panel: the whole history under the glance — open, as the
+    // cleaning station has always had it (v1.5.26: not hidden behind a
+    // toggle), with the dental answers and consents the glance leaves out.
+    // Read it, and correct it (the hygienist is often the one the patient
+    // tells about a new medication). It saves in place; the cleaning is not
     // re-rendered, and the glance and the alert follow the correction.
     const historyPanel = patientInfoPanel(p, {
+      open: true,
       priorVisits,
       title: `Patient health history${priorVisits.length ? ` · ${priorVisits.length} prior visit(s)` : ''}`,
       onSaved: (np) => { p = np; paintThinner(); paintGlance(); },
@@ -484,7 +487,7 @@ export function renderHygienist(ctx, params = {}) {
       { key: 'teeth', title: 'Teeth cleaned', short: 'Teeth',
         hint: locked ? 'The teeth cleaned at this visit.' : 'Tap each tooth cleaned, or mark a whole quadrant at once.', kids: [teethCard] },
       { key: 'signoff', title: 'Sign off', hint: signoffHint, kids: [signoffCard] },
-    ], { label: 'Cleaning chart steps' });
+    ], { label: 'Cleaning chart steps', id, who: `${p.first_name || ''} ${p.last_name || ''}`.trim() });
 
     // What each step holds, kept up to date as the chart is filled in: the
     // cleanings ticked, the teeth tagged, and whether it is signed.

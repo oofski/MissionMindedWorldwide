@@ -742,7 +742,11 @@ export function renderProvider(ctx, params = {}) {
     const legacyServices = SERVICE_LABELS.filter(([k]) => Number(svc[k]) > 0).map(([k, label]) => `${label} × ${Number(svc[k])}`);
     const referralSummary = () => {
       const picked = refTo.get();
-      if (!picked.length) return 'None';
+      if (!picked.length) {
+        // Something typed with nowhere ticked is not a referral yet — said
+        // here, so a folded card never reads "None" over a half-made one.
+        return (refUrgency.value || refTooth.value.trim() || refReason.value.trim()) ? 'Not finished — choose where' : 'None';
+      }
       return refItems.filter((r) => picked.includes(r.key)).map((r) => r.label).join(', ');
     };
     const referralHeld = storedTo.length > 0 || !!(ro.reason || ro.urgency || ro.tooth || ro.to_other) || legacyServices.length > 0 || !!(tr.checklist && tr.checklist.referral);
@@ -1321,6 +1325,7 @@ export function renderProvider(ctx, params = {}) {
       const refDest = refTo.get();
       if (!refDest.length && (refUrgency.value || refTooth.value.trim() || refReason.value.trim())) {
         toast(t('common.required') + ': Refer to', 'error');
+        referralCard.open = true;
         const firstChip = refTo.node.querySelector('button');
         if (firstChip) firstChip.focus();
         return;
@@ -1329,6 +1334,7 @@ export function renderProvider(ctx, params = {}) {
       // blank it counted as a referral and printed as "Referred to: Other".
       if (refDest.includes('other') && !refOther.value.trim()) {
         toast(t('common.required') + ': Other destination', 'error');
+        referralCard.open = true;
         refOther.focus();
         return;
       }
@@ -1492,6 +1498,8 @@ export function renderProvider(ctx, params = {}) {
       return [
         ...((md) => [
           el('div', {}, [el('b', {}, ['Allergies: ']), md.allergySummary]),
+          // The one shared blood-thinner line, as the Cleanings chart reads it.
+          ((bt) => el('div', { class: bt.level === 'danger' ? 'tone-danger' : '' }, [el('b', {}, ['Blood thinners: ']), bt.text.replace(/^Blood thinners:\s*/, '')]))(bloodThinnerText(p)),
           el('div', {}, [el('b', {}, ['Conditions: ']), md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? 'None (reviewed)' : 'None reported')]),
           md.unsure.length ? el('div', {}, [el('b', {}, ['Unsure: ']), md.unsure.map((c) => c.label).join(', ')]) : null,
           el('div', {}, [el('b', {}, ['Medications: ']), md.meds.map((m) => m.name).join(', ') || (md.medsNone ? 'None (reviewed)' : 'None reported')]),
@@ -1527,7 +1535,8 @@ export function renderProvider(ctx, params = {}) {
 
     const anesCount = () => Array.from(anesRows.children).map((r) => (r._get ? r._get() : {})).filter((a) => a.carps || a.location || a.tooth || a.name).length;
     const anesCard = foldCard({
-      title: 'Anesthetic administered', ic: 'syringe', open: anesCount() > 0, summary: recordedText(anesCount()),
+      // Open from the start: most fillings and extractions record one.
+      title: 'Anesthetic administered', ic: 'syringe', open: true, summary: recordedText(anesCount()),
       kids: [
         el('p', { class: 'subtle small', style: 'margin:0 0 8px' }, ['Record each administration — agent, carpules, tooth and injection site. Add a row per site (e.g. #14 buccal infiltration, #30 IANB).']),
         anesRows,
@@ -1550,7 +1559,11 @@ export function renderProvider(ctx, params = {}) {
         (() => {
           const acc = accountabilityCard(p, tr, tx);
           if (!acc) return null;
+          // Open on a record that has been signed off, or unlocked: who locked
+          // it, and who unlocked it and why, is said only here.
+          const lk = p.lock || {};
           return foldCard({ title: 'Accountability', ic: 'clipboard', summary: 'Who saw the patient, and when',
+            open: !!(lk.locked || lk.unlocked_at),
             kids: Array.from(acc.children).filter((c) => !c.classList.contains('card-title')) });
         })(),
       ] },
@@ -1585,7 +1598,7 @@ export function renderProvider(ctx, params = {}) {
         anesCard,
         cleanCard,
       ] },
-      { key: 'notes', title: 'Referral, X-rays & notes', short: 'Notes & X-rays', hint: 'Anything the clinic cannot do today, the images, and your notes.', kids: [
+      { key: 'notes', title: 'Referral, X-rays & notes', short: 'Referral & notes', hint: 'Anything the clinic cannot do today, the images, and your notes.', kids: [
         referralCard,
         // X-rays — E1/E2: a capture target with click OR drag-and-drop;
         // attachments show at once and print on the summary PDF.
@@ -1632,7 +1645,7 @@ export function renderProvider(ctx, params = {}) {
                 ]),
               ])),
       ] },
-    ]);
+    ], { label: 'Dental Triage chart steps', id, who: `${p.first_name || ''} ${p.last_name || ''}`.trim() });
 
     // What each step holds, kept up to date as the chart is filled in: the
     // count of this visit's fillings and extractions on Treatment, and the
@@ -1641,7 +1654,10 @@ export function renderProvider(ctx, params = {}) {
       const nTx = Array.from(fillingRows.children).concat(Array.from(extractRows.children))
         .map((r) => (r._get ? r._get() : {})).filter((x) => x.tooth && !isFutureRow(x)).length;
       steps.setState('treatment', { count: nTx });
-      steps.setState('review', { done: !!(p.consents || []).some((c) => c.type === 'general') });
+      // Ticked as at the other stations: Sign off once there is a printed
+      // name and a signature (one on file counts only under its own name).
+      const signed = !!providerName.value.trim() && !!(sigPad.getDataUrl() || (providerName.value.trim() === storedProvider && tx.provider_signature));
+      steps.setState('signoff', { done: !locked && !amending && signed });
       restorativeCard.setSummary(recordedText(restorativeCount()));
       anesCard.setSummary(recordedText(anesCount()));
       cleanCard.setSummary(cleanCount() ? recordedText(cleanCount()) : 'Usually the hygienist');
@@ -1649,7 +1665,7 @@ export function renderProvider(ctx, params = {}) {
     }
     let stepsQueued = false;
     const queueSteps = () => { if (stepsQueued) return; stepsQueued = true; setTimeout(() => { stepsQueued = false; refreshSteps(); }, 0); };
-    ['input', 'change', 'click'].forEach((type) => steps.node.addEventListener(type, queueSteps));
+    ['input', 'change', 'click', 'pointerup'].forEach((type) => steps.node.addEventListener(type, queueSteps));
     refreshSteps();
 
     // mount() clears and appends while skipping nulls from the conditional

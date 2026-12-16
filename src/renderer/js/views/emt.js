@@ -663,7 +663,7 @@ export function renderEmt(ctx, params = {}) {
             // which follows the readings and the health questions as they change.
             : 'Check where the patient goes next, then sign off.',
         kids: [nextStep] },
-    ], { label: 'Vitals steps' });
+    ], { label: 'Vitals steps', id, who: `${p.first_name || ''} ${p.last_name || ''}`.trim() });
     // The bar is the chart's last child rather than inside its step: a sticky
     // bar only sticks within its parent, and this one stays at the foot of the
     // screen all the way down — and at the end of the chart it sits right

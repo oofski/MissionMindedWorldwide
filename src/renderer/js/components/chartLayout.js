@@ -26,8 +26,14 @@ import { icon } from '../icons.js';
  * and a phase with nothing in it is left out).
  * Returns { node, nav, setState(key, { done?, count? }), goTo(key) }.
  */
-export function chartSteps(phases, { label = 'Chart steps' } = {}) {
+export function chartSteps(phases, { label = 'Chart steps', who = '', id = null } = {}) {
   const list = (phases || []).filter((ph) => ph && (ph.kids || []).some(Boolean));
+  // The same chart drawn again (after a save) keeps its place; a chart opened
+  // from a list starts at the top — name and safety banners first — however
+  // far down the list was scrolled.
+  const key = id == null ? '' : String(id);
+  const redraw = !!key && typeof document !== 'undefined'
+    && Array.from(document.querySelectorAll('.chart-steps[data-chart-id]')).some((n) => n.dataset.chartId === key && n.isConnected);
   const links = new Map();
   const sections = new Map();
   list.forEach((ph, i) => {
@@ -56,8 +62,13 @@ export function chartSteps(phases, { label = 'Chart steps' } = {}) {
     link._badge = badge;
     links.set(ph.key, link);
   });
-  const nav = el('nav', { class: 'chart-stepnav', 'aria-label': label }, [...links.values()]);
-  const node = el('div', { class: 'chart-steps' }, [nav, ...sections.values()]);
+  // Whose chart this is, at the start of the step bar: once the bar sticks,
+  // the name at the top of the chart has scrolled away.
+  const nav = el('nav', { class: 'chart-stepnav', 'aria-label': label }, [
+    who ? el('span', { class: 'chart-stepnav-who', title: who }, [who]) : null,
+    ...links.values(),
+  ]);
+  const node = el('div', { class: 'chart-steps', dataset: key ? { chartId: key } : {} }, [nav, ...sections.values()]);
 
   function scroller() { return node.closest('.main-scroll') || null; }
   // Scrolls the chart's own screen, never the window (scrollIntoView moved the
@@ -93,12 +104,17 @@ export function chartSteps(phases, { label = 'Chart steps' } = {}) {
     if (!sc) { if (!node.isConnected && typeof requestAnimationFrame === 'function') requestAnimationFrame(hook); return; }
     if (hooked === sc) return;
     hooked = sc;
+    if (!redraw) sc.scrollTop = 0;
     let queued = false;
-    sc.addEventListener('scroll', () => {
-      if (!node.isConnected || queued) return;
+    // Let go once the chart is gone, so a closed chart is not kept alive by
+    // the screen it was drawn in.
+    const onScroll = () => {
+      if (!node.isConnected) { sc.removeEventListener('scroll', onScroll); return; }
+      if (queued) return;
       queued = true;
       (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : setTimeout)(() => { queued = false; spy(); });
-    }, { passive: true });
+    };
+    sc.addEventListener('scroll', onScroll, { passive: true });
     spy();
   }
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(hook);

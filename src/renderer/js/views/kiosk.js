@@ -643,11 +643,16 @@ export function renderKiosk(ctx) {
     return g ? g.signer_name : `${data.first_name} ${data.last_name}`.trim();
   }
 
+  // One check-in per Submit: a second tap while the first is still saving
+  // (a slow laptop, an impatient finger) used to make the patient twice.
+  let submitting = false;
   async function submit() {
+    if (submitting) return;
     // Capture the step the patient is sitting on before submitting (the final
     // "Submit" tap bypasses forward-nav collect()).
     const ok = current && current.collect ? current.collect() : true;
     if (ok === false) return;
+    submitting = true;
     // v0.0.26: the basics only — marked so Vitals asks the health questions
     // and will not sign the patient off until they are asked.
     const payload = healthAtVitals
@@ -662,6 +667,7 @@ export function renderKiosk(ctx) {
       const patient = await api.createPatient(payload);
       showThankYou(patient);
     } catch (e) {
+      submitting = false;
       // Closed while the patient was filling it in (here or on another laptop).
       if (/^Registration is closed/.test(e.message)) {
         const ev = await api.activeEvent().catch(() => null);

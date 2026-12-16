@@ -308,7 +308,7 @@ export function renderCheckout(ctx, params = {}) {
           : p.status === 'checked_in' ? 'This patient has not been through the clinic yet.'
             : 'Verify and dismiss the patient with the button at the foot of the screen.',
         kids: [readyCard] },
-    ], { label: 'Check-out steps' });
+    ], { label: 'Check-out steps', id, who: `${p.first_name || ''} ${p.last_name || ''}`.trim() });
     steps.node.classList.add('co-steps');
     steps.setState('review', { done: visitDone });
     steps.setState('survey', { done: surveyDone });

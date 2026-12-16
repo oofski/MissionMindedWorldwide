@@ -289,12 +289,11 @@ export function renderArrivals(ctx) {
         ]),
       ]),
       regClosedBanner(event, { onChanged: load }),
-      // v0.0.27: the two ways to find someone side by side — a band scanned
-      // (or a name typed) into the scan box, or a search of the list — then
-      // which list, then the list.
+      // The scan box first (a band, or a name, found in whichever list holds
+      // the patient); then which list; then the search of that list, under
+      // the tabs, where it reads as what it is: a filter of the list below.
       el('div', { class: 'arrivals-find' }, [
         el('div', { class: 'arrivals-find-scan' }, [scan]),
-        searchCard(),
       ]),
       el('div', { class: 'arrival-tabs' }, [
         ['prereg', 'Pre-registered online', 'People who filled the form in before they came'],
@@ -307,6 +306,7 @@ export function renderArrivals(ctx) {
         el('span', { class: 'arrival-tab-label' }, [label]),
         el('span', { class: 'crm-col-count' }, [String(tabCounts[key])]),
       ]))),
+      searchCard(),
       section('Waiting to be confirmed', 'Tap “They’re here” when the patient is in front of you. We check their consents and their station at the same time.', waiting, false),
       section('Confirmed here', 'These patients are present and waiting for vitals.', here, true),
     );
