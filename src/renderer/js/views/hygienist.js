@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { SignaturePad } from '../components/signature.js';
 import { Odontogram } from '../components/odontogram.js';
-import { patientInfoPanel } from '../components/patientHistory.js';
+import { patientInfoPanel, historyAnswer } from '../components/patientHistory.js';
 import { lockBanner } from '../components/recordLock.js';
 import { bloodThinnerText, bpStatus } from '../medFlags.js';
 import { medicalDisplay } from '../medicalHistory.js';
@@ -312,9 +312,19 @@ export function renderHygienist(ctx, params = {}) {
 
     // Health at a glance: what to watch for before scaling, read from the
     // record (the same readings every station uses), the full history folded
-    // underneath it. A red value is a flag on the record; amber, an answer
-    // the patient was unsure of.
+    // underneath it. A red value is a flag on the record or a Yes to look
+    // into; amber, an answer the patient was unsure of. The history's other
+    // answers — under a doctor's care, major surgery, smoking, an older
+    // record's pregnancy and hospital questions — are added here whenever
+    // they say anything but No, so nothing the patient answered Yes or Unsure
+    // to sits only in the fold.
     const upFirst = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+    const unsureTone = (v) => (v === 'unsure' ? 'warn' : null);
+    // Answered, and not No (nor the pregnancy row's "Not applicable").
+    const tells = (v) => v != null && v !== '' && v !== 'no' && v !== 'na';
+    // A medicine as the history's table has it: its dose and what it is for
+    // ride with the name when the record has them.
+    const medText = (m) => [m.name, m.dose].filter(Boolean).join(' ') + (m.reason ? ` (${m.reason})` : '');
     function healthGlance() {
       const md = medicalDisplay(p.medical_history, 'en');
       const bt = bloodThinnerText(p);
@@ -330,7 +340,16 @@ export function renderHygienist(ctx, params = {}) {
           { label: 'Conditions', value: md.yes.map((c) => c.label).join(', ') || (md.conditionsNone ? 'None (reviewed)' : 'None reported'),
             tone: md.yes.some((c) => c.flag) ? 'danger' : null },
           md.unsure.length ? { label: 'Unsure', value: md.unsure.map((c) => c.label).join(', '), tone: 'warn' } : null,
-          { label: 'Medications', value: md.meds.map((m) => m.name).join(', ') || (md.medsNone ? 'None (reviewed)' : 'None reported') },
+          tells(md.underTreatment) ? { label: 'Under doctor\u2019s care', value: historyAnswer(md.underTreatment),
+            tone: md.underTreatment === 'yes' ? 'danger' : unsureTone(md.underTreatment) } : null,
+          md.surgery === 'yes' ? { label: 'Major surgery (6 mo)', value: md.surgerySites.length ? `Yes — ${md.surgerySites.join(', ')}` : 'Yes' } : null,
+          tells(md.smoke) ? { label: 'Smokes / tobacco', value: historyAnswer(md.smoke), tone: unsureTone(md.smoke) } : null,
+          // An older record's retired questions, named as the history names them.
+          ...md.legacyRows.filter((r) => tells(r.value)).map((r) => ({
+            label: md.version === 2 ? r.label + ' (earlier form)' : r.label, value: String(historyAnswer(r.value)),
+            tone: r.key === 'pregnancy' && r.value === 'yes' ? 'danger' : unsureTone(r.value),
+          })),
+          { label: 'Medications', value: md.meds.map(medText).join(', ') || (md.medsNone ? 'None (reviewed)' : 'None reported') },
           { label: 'Consent', value: consented ? 'Signed' : 'Missing', tone: consented ? null : 'warn' },
         ],
       });
@@ -373,7 +392,7 @@ export function renderHygienist(ctx, params = {}) {
     // re-rendered, and the glance and the alert follow the correction.
     const historyPanel = patientInfoPanel(p, {
       priorVisits,
-      title: `Full patient health history${priorVisits.length ? ` · ${priorVisits.length} prior visit(s)` : ''}`,
+      title: `Patient health history${priorVisits.length ? ` · ${priorVisits.length} prior visit(s)` : ''}`,
       onSaved: (np) => { p = np; paintThinner(); paintGlance(); },
     });
 
@@ -419,13 +438,13 @@ export function renderHygienist(ctx, params = {}) {
     // leads follows where the patient is: a patient waiting for a treatment
     // chair has their cleaning saved and keeps their place (the data layer
     // refuses a sign-off from here, so none is offered); everyone else is
-    // marked complete, with the optional lock beside it.
+    // marked complete, with the optional lock beside it. (Sending the patient
+    // to Dental Triage instead is not the next step of the cleaning: it stays
+    // in the header, by the status, where it always was — and the bar fits
+    // on one line on a small laptop.)
     function actionBar() {
       if (locked) return null;
       const btn = (cls, ic, label, onClick, title) => el('button', { class: `btn ${cls}`, type: 'button', title: title || null, onClick }, [icon(ic, { size: 16 }), label]);
-      // Not while the record is unlocked only to correct a finished visit —
-      // that is not a patient waiting to be moved on.
-      const transfer = amending ? null : btn('btn--ghost hyg-transfer', 'tooth', 'Transfer to Dental Triage', transferToDentist, 'Send to Dental Triage for restorative work');
       let kids;
       if (signLater) {
         kids = [
@@ -448,7 +467,7 @@ export function renderHygienist(ctx, params = {}) {
             : btn('btn--primary', 'checkCircle', 'Mark cleaning complete', () => save('complete'), alsoDoctor ? 'Doctor work is pending — normally the provider finishes' : ''),
         ];
       }
-      return el('div', { class: 'chart-actions-bar hyg-actions' }, [transfer, ...kids]);
+      return el('div', { class: 'chart-actions-bar hyg-actions' }, kids);
     }
 
     const signoffHint = locked ? 'The record as it was signed off.'
@@ -495,7 +514,12 @@ export function renderHygienist(ctx, params = {}) {
           // Joined from what is known, so a blank gender is not a stray "·".
           el('p', { class: 'view-sub' }, [[p.age != null ? p.age + ' yrs' : null, p.gender || null].filter(Boolean).join(' · ')]),
         ]),
-        el('div', { class: 'inline-row', style: 'align-items:center;gap:8px;margin-top:0' }, [statusPill(p.status, p)]),
+        el('div', { class: 'inline-row', style: 'align-items:center;gap:8px;margin-top:0' }, [
+          // Not while the record is locked, or unlocked only to correct a
+          // finished visit — neither is a patient waiting to be moved on.
+          locked || amending ? null : el('button', { class: 'btn btn--soft btn--sm hyg-transfer', type: 'button', onClick: transferToDentist, title: 'Send to Dental Triage for restorative work' }, [icon('tooth', { size: 15 }), 'Transfer to Dental Triage']),
+          statusPill(p.status, p),
+        ]),
       ]),
 
       // Signed off and locked (who, when; Unlock for an administrator), or

@@ -1778,6 +1778,39 @@ async function main() {
       && /Penicillin/i.test(glanceH.textContent) && /Sulfa/i.test(glanceH.textContent)
       && !!panel && !!panel.closest('[data-phase="review"]'),
       'v1.5.26: the conditions and allergies are not hidden behind a toggle — at a glance first, with the full history folded under them');
+    // The glance's rows as label → value. Every answer the history holds that
+    // is not a plain No is among them, so none sits only in the fold.
+    const glanceRows = (node) => {
+      const g = node.querySelector('.chart-glance');
+      const out = {};
+      if (g && !g.closest('details')) Array.from(g.querySelectorAll('dt')).forEach((dt) => { out[dt.textContent] = dt.nextElementSibling ? dt.nextElementSibling.textContent : ''; });
+      return out;
+    };
+    const gH = glanceRows(hv);
+    log(gH['Under doctor\u2019s care'] === 'Yes' && gH.Medications === 'None reported' && gH['Blood thinners'] === 'Not asked'
+      && !('Major surgery (6 mo)' in gH) && !('Smokes / tobacco' in gH),
+      'v1.5.26: the glance also says the patient is under a doctor\u2019s care, their medications and their blood-thinner answer — and adds no row for a question not answered Yes');
+    hv.remove();
+    // An older record's answers: major surgery and where, smoking, the
+    // retired pregnancy question (Unsure) — and its hospital question, No,
+    // left in the fold — and each medicine's dose and what it is for.
+    const hp26b = db.createPatient(currentUser, {
+      first_name: 'Hyg', last_name: 'Olderform', dob: '1980-03-03', gender: 'female',
+      demographics: {}, medical_history: { conditions: ['diabetes'], allergies_none: true, major_surgery: 'yes', surgery_sites: ['knee'], tobacco: 'yes',
+        pregnancy: 'unsure', hospitalized: 'no', medications: [{ name: 'Metformin', dose: '500 mg', reason: 'diabetes' }] },
+      dental_history: { visit_type: 'cleaning' },
+      consents: [{ type: 'general', signer_name: 'H', signature_png: 'data:image/png;base64,AAAA' }],
+    });
+    db.saveVitals(currentUser, hp26b.id, { bp_systolic: '120', bp_diastolic: '78', heart_rate: '70', blood_thinner: 'no' });
+    db.routePatient(currentUser, hp26b.id, 'hygienist');
+    const hvB = (await import('../src/renderer/js/views/hygienist.js')).renderHygienist(ctxH, { id: hp26b.id });
+    document.body.append(hvB);
+    for (let i = 0; i < 8; i++) await tick();
+    const gB = glanceRows(hvB);
+    log(gB['Major surgery (6 mo)'] === 'Yes — Knee' && gB['Smokes / tobacco'] === 'Yes' && gB['Pregnant / nursing'] === 'Unsure'
+      && !('Hospitalized (2 yrs)' in gB) && !('Under doctor\u2019s care' in gB) && gB.Medications === 'Metformin 500 mg (diabetes)' && gB['Blood thinners'] === 'No',
+      'v1.5.26: the glance shows major surgery and where, smoking, an older record\u2019s pregnancy answer and each medicine\u2019s dose and reason — a No stays in the full history');
+    hvB.remove();
   }
 
   // ---- v1.6.0: export as a spreadsheet, restore it, and purge PHI ----
@@ -9093,8 +9126,19 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
       'Hygienist: the patient panel is still the first panel, under the health at a glance, and the hygienist may correct the history from it');
     const hyAm = mkC('Hugo', 'Hygamend', { route: 'hygienist' });
     db.saveTreatment(signInAdmin(), hyAm.id, { provider_name: 'Hy Gienist', provider_signature: 'data:,before', cleaning: { prophy: true } }, 'lock');
+    // v0.0.27: a locked cleaning has no action bar and none of the station's
+    // buttons — the signature it was signed with in place of the pad.
+    const hygLk = await viewC('hygienist.js', 'renderHygienist', { id: hyAm.id });
+    log(!hygLk.querySelector('.chart-actions-bar') && !btnIn(hygLk, /^(Save cleaning|Sign off & lock|Mark cleaning complete|Save amendment|Re-sign & lock|Sign the cleaning|Transfer to Dental Triage)/)
+      && !!hygLk.querySelector('[data-phase="signoff"] img.sig-locked') && !hygLk.querySelector('[data-phase="signoff"] canvas'),
+      'v0.0.27 cleanings: a locked cleaning shows no action bar and no station button, and its Sign off step shows the signature on file, not a pad');
+    hygLk.remove();
     db.unlockRecord(signInAdmin(), hyAm.id, 'Add a note');
     const hygAm = await viewC('hygienist.js', 'renderHygienist', { id: hyAm.id });
+    const barAm = hygAm.querySelector('.chart-actions-bar');
+    log(!!barAm && JSON.stringify($all('button', barAm).map((b) => b.textContent.trim())) === JSON.stringify(['Save amendment', 'Re-sign & lock'])
+      && !btnIn(hygAm, /^Transfer to Dental Triage$/),
+      'v0.0.27 cleanings: correcting a signed-off cleaning, "Save amendment" and "Re-sign & lock" are in the bar at the foot, and no transfer is offered');
     btnIn(hygAm, /Re-sign & lock/).click(); await settle();
     log(/^Sign again/.test(lastToastC()) && !db.getPatient(hyAm.id).treatment.locked,
       'Hygienist: the same — a re-sign after an amendment needs a new signature');
@@ -10632,6 +10676,10 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
       && btnsW.includes('Save cleaning — patient still waiting for a chair') && btnsW.includes('Save cleaning')
       && /the treating dentist signs off and locks the record/.test(hyW.textContent),
       'fix pass: for a patient waiting for a chair the hygienist is not offered a sign-off the record refuses (a note says why), and the complete button says what it does');
+    // v0.0.27: both saves are in the bar at the foot of the chart.
+    const barW = hyW.querySelector('.chart-actions-bar');
+    log(!!barW && JSON.stringify(buttonsOf(barW)) === JSON.stringify(['Save cleaning', 'Save cleaning — patient still waiting for a chair']),
+      'v0.0.27 cleanings: for a patient waiting for a chair, "Save cleaning" and "Save cleaning — patient still waiting for a chair" are in the bar at the foot');
     const chipW = Array.from(hyW.querySelectorAll('.chip-btn')).find((b) => /Adult prophy/.test(b.textContent));
     if (chipW) chipW.click();
     const saveW = Array.from(hyW.querySelectorAll('button')).find((b) => b.textContent === 'Save cleaning — patient still waiting for a chair');
@@ -10669,9 +10717,10 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     log(btnsH.includes('Mark cleaning complete') && btnsH.includes('Sign off & lock (optional)')
       && !btnsH.includes('Save cleaning — patient still waiting for a chair') && !/the treating dentist signs off and locks the record/.test(hyH.textContent),
       'fix pass: for a patient not waiting for a chair the hygienist\'s complete and sign-off are offered as before');
-    // v0.0.27: the cleaning chart as four steps, with the station's buttons
-    // (the transfer to Dental Triage among them) in the bar at the foot, and
-    // the step bar counting what is ticked.
+    // v0.0.27: the cleaning chart as four steps, with the cleaning's buttons
+    // in the bar at the foot (the transfer to Dental Triage stays in the
+    // header, by the status, where it was), and the step bar counting what is
+    // ticked.
     const barH = hyH.querySelector('.chart-actions-bar');
     const barBtnsH = barH ? buttonsOf(barH) : [];
     const phasesH = Array.from(hyH.querySelectorAll('.chart-phase-title')).map((x) => x.textContent);
@@ -10680,9 +10729,10 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     await settle();
     const badgeH = hyH.querySelector('.chart-stepnav-link[data-phase="cleaning"] .chart-stepnav-badge');
     log(JSON.stringify(phasesH) === JSON.stringify(['Review', 'Cleaning performed', 'Teeth cleaned', 'Sign off'])
-      && ['Transfer to Dental Triage', 'Save cleaning', 'Sign off & lock (optional)', 'Mark cleaning complete'].every((x) => barBtnsH.includes(x))
+      && JSON.stringify(barBtnsH) === JSON.stringify(['Save cleaning', 'Sign off & lock (optional)', 'Mark cleaning complete'])
+      && buttonsOf(hyH.querySelector('.chart-head')).includes('Transfer to Dental Triage')
       && !!badgeH && badgeH.textContent === '1',
-      'v0.0.27 cleanings: the chart is Review, Cleaning performed, Teeth cleaned and Sign off; its buttons are in the bar at the foot, and the Cleaning step counts what is ticked');
+      'v0.0.27 cleanings: the chart is Review, Cleaning performed, Teeth cleaned and Sign off; Save cleaning, Sign off & lock (optional) and Mark cleaning complete are in the bar at the foot, Transfer to Dental Triage in the header, and the Cleaning step counts what is ticked');
     hyH.remove();
 
     // A chart does not refresh while it is open, and the cleaning station's
@@ -13837,6 +13887,9 @@ process.stdin.on('end',()=>{try{hub.shutdown();}catch(_){}process.exit(0);});
       db.dismissPatient(signInAdmin(), hs.id);
       await asRole20('hygienist');
       const hv = await view20('hygienist.js', 'renderHygienist', { id: hs.id });
+      // v0.0.27: the one thing asked for, in the bar at the foot.
+      log(JSON.stringify(barTxt(hv)) === JSON.stringify(['Sign the cleaning']),
+        'v0.0.27 cleanings: a cleaning completed unsigned offers only "Sign the cleaning", in the bar at the foot');
       drawSig(hv);
       const signClean = btn20(hv, /^Sign the cleaning$/);
       if (signClean) signClean.click(); await settle20(10);

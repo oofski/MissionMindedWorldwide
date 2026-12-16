@@ -120,9 +120,6 @@
 .hyg-signoff-sig .sigpad{ margin-top:0; }
 .hyg-signoff-sig .sig-locked{ margin-top:0; }
 @media (max-width: 900px){ .hyg-signoff-grid{ grid-template-columns:minmax(0,1fr); } }
-
-/* The station's bar: the transfer to Dental Triage set apart, on the left. */
-.hyg-actions .hyg-transfer{ margin-right:auto; }
 /* === end station: cleanings === */
 
 /* === station: vitals === */
