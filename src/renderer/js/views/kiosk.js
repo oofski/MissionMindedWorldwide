@@ -41,7 +41,14 @@ export function renderKiosk(ctx) {
   // returning to it — Back from Review to change an answer, then forward
   // again — finds it as they left it: ticked, answered, signed. A step is
   // rebuilt every time it is shown, and it used to come back blank.
+  // The question steps keep one too (by step), for a patient who steps back
+  // — with Back or the step bar — before tapping Next: the answers on screen,
+  // unchecked, until Next checks and keeps them in `data` as it always has.
   const drafts = {};
+  // A question step's own stash and its starting answers: what the patient
+  // left on it, or else what Next last kept.
+  const draftOf = (key, sec) => () => { drafts[key] = sec.draft(); };
+  const startOf = (key, kept) => drafts[key] || kept;
 
   function computeSteps() {
     // Health questions at Vitals: only the basics here, and what the patient
@@ -79,13 +86,6 @@ export function renderKiosk(ctx) {
     if (fn === stepSurgeryConsent) return t('intake.s_surgery');
     return t('intake.s_review');
   }
-  // One line under a step's heading saying what it is about.
-  const MARKED = {
-    en: 'Questions marked * must be answered.',
-    es: 'Las preguntas marcadas con * son obligatorias.',
-    ru: 'Вопросы со знаком * обязательны.',
-  };
-  const lead = (map) => `${L(map)} ${L(MARKED)}`;
   // The consent pages in three parts: read it, answer, agree and sign.
   const PART = {
     read: { en: 'Please read', es: 'Por favor, lea', ru: 'Пожалуйста, прочитайте' },
@@ -266,17 +266,19 @@ export function renderKiosk(ctx) {
   // station mounts to correct an answer later — so the kiosk only decides
   // where each answer lands in `data`.
   function stepDemographics() {
-    const sec = demographicsSection({
+    const sec = demographicsSection(startOf('demographics', {
       first_name: data.first_name, last_name: data.last_name, dob: data.dob, gender: data.gender,
       phone: data.phone, email: data.email, demographics: data.demographics,
-    }, { cities: eventCityList, defaultState: eventStateCode });
+    }), { cities: eventCityList, defaultState: eventStateCode });
     return {
       title: titleOf(stepDemographics),
-      hint: lead({ en: 'Who you are and how to reach you.', es: 'Quién es usted y cómo comunicarnos con usted.', ru: 'Кто вы и как с вами связаться.' }),
+      hint: L({ en: 'Who you are and how to reach you.', es: 'Quién es usted y cómo comunicarnos con usted.', ru: 'Кто вы и как с вами связаться.' }),
       node: sec.node,
+      stash: draftOf('demographics', sec),
       collect: () => {
         const out = sec.collect();
         if (!out) return false;
+        delete drafts.demographics;
         ['first_name', 'last_name', 'dob', 'gender', 'phone', 'email'].forEach((k) => { data[k] = out[k]; });
         // A slow start can build this step before the event's list arrives
         // (a text box); a town typed there is still stored in the listed
@@ -289,14 +291,16 @@ export function renderKiosk(ctx) {
 
   function stepMedical() {
     // A2: vitals are no longer collected at check-in — the EMT records them.
-    const sec = medicalHistorySection(data.medical_history);
+    const sec = medicalHistorySection(startOf('medical', data.medical_history));
     return {
       title: titleOf(stepMedical),
-      hint: lead({ en: 'Your health, your medicines and any allergies.', es: 'Su salud, sus medicamentos y sus alergias.', ru: 'Ваше здоровье, лекарства и аллергии.' }),
+      hint: L({ en: 'Your health, your medicines and any allergies.', es: 'Su salud, sus medicamentos y sus alergias.', ru: 'Ваше здоровье, лекарства и аллергии.' }),
       node: sec.node,
+      stash: draftOf('medical', sec),
       collect: () => {
         const out = sec.collect();
         if (!out) return false;
+        delete drafts.medical;
         data.medical_history = out;
         return true;
       },
@@ -304,14 +308,16 @@ export function renderKiosk(ctx) {
   }
 
   function stepDental() {
-    const sec = dentalHistorySection(data.dental_history, { includeVisitType: true });
+    const sec = dentalHistorySection(startOf('dental', data.dental_history), { includeVisitType: true });
     return {
       title: titleOf(stepDental),
-      hint: lead({ en: 'Your teeth, and what you need today.', es: 'Sus dientes y lo que necesita hoy.', ru: 'Ваши зубы и что вам нужно сегодня.' }),
+      hint: L({ en: 'Your teeth, and what you need today.', es: 'Sus dientes y lo que necesita hoy.', ru: 'Ваши зубы и что вам нужно сегодня.' }),
       node: sec.node,
+      stash: draftOf('dental', sec),
       collect: () => {
         const out = sec.collect();
         if (!out) return false;
+        delete drafts.dental;
         data.dental_history = out;
         return true;
       },
@@ -320,7 +326,7 @@ export function renderKiosk(ctx) {
 
   // v0.0.26: the walk-in's one dental question at check-in.
   function stepVisit() {
-    const sec = visitTypeSection(data.dental_history);
+    const sec = visitTypeSection(startOf('visit', data.dental_history));
     return {
       title: titleOf(stepVisit),
       node: el('div', { class: 'kiosk-visit' }, [
@@ -331,9 +337,11 @@ export function renderKiosk(ctx) {
           ru: 'Медсестра задаст вам вопросы о здоровье и зубах на следующем этапе.',
         })]),
       ]),
+      stash: draftOf('visit', sec),
       collect: () => {
         const out = sec.collect();
         if (!out) return false;
+        delete drafts.visit;
         data.dental_history = { ...data.dental_history, ...out };
         return true;
       },

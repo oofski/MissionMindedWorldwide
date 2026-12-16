@@ -18,6 +18,10 @@
 //              its code, a town in the list's spelling). A staff edit sends
 //              the difference between this and collect(), so only what the
 //              person changed is saved — the same test isDirty() makes.
+//   draft()    the answers on screen as they stand, unchecked: the record
+//              collect() would build, without its refusals. For a screen that
+//              puts the form back as the person left it — the kiosk, when a
+//              patient steps back before tapping Next. Nothing is saved from it.
 //
 // `staff: true` is for a screen run by clinic staff rather than the patient;
 // the questions and the rules are the same either way.
@@ -406,6 +410,7 @@ export function demographicsSection(initial = {}, { staff = false, cities = [], 
     node,
     isDirty: () => JSON.stringify(peek()) !== baseline,
     initial: () => JSON.parse(baseline),
+    draft: () => JSON.parse(JSON.stringify(peek())),
     collect: () => {
       const out = peek();
       const dm = out.demographics;
@@ -705,6 +710,7 @@ export function medicalHistorySection(initial = {}, { staff = false } = {}) {
     node,
     isDirty: () => JSON.stringify(peek()) !== baseline,
     initial: () => JSON.parse(baseline),
+    draft: () => JSON.parse(JSON.stringify(peek())),
     collect: () => {
       const out = peek();
       const missing = missingMedical(out);
@@ -796,6 +802,7 @@ export function dentalHistorySection(initial = {}, { staff = false, includeVisit
     node,
     isDirty: () => JSON.stringify(peek()) !== baseline,
     initial: () => JSON.parse(baseline),
+    draft: () => JSON.parse(JSON.stringify(peek())),
     collect: () => {
       // Every dental question is required. Each refusal names the question it
       // is about — a bare "please complete this step" on a screen of
@@ -838,6 +845,7 @@ export function visitTypeSection(initial = {}) {
     node: visit.node,
     isDirty: () => JSON.stringify(peek()) !== baseline,
     initial: () => JSON.parse(baseline),
+    draft: () => JSON.parse(JSON.stringify(peek())),
     collect: () => {
       if (!visit.get()) { toast(L({ en: 'Please choose what you need today.', es: 'Por favor elija qué necesita hoy.', ru: 'Пожалуйста, выберите, что вам нужно сегодня.' }), 'error'); return false; }
       return peek();

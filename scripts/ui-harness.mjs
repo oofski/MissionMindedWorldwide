@@ -13429,14 +13429,35 @@ process.stdin.on('end',()=>{try{hub.shutdown();}catch(_){}process.exit(0);});
         put(T('intake.city'), cs ? cs.options[1].value : 'Sandy');
         put(T('intake.state'), 'OR'); put(T('intake.emergencyName'), 'Ana'); put(T('intake.emergencyPhone'), '5035550124');
         const upNext = (k.querySelector('.kiosk-nav-next') || {}).textContent || '';
+        const hints = [];
+        const hint = () => hints.push((k.querySelector('.kiosk-step-hint') || {}).textContent || '');
+        hint();
         await next();
+        hint();
         put(T('intake.underTreatment'), 'no'); btn19(k, /^I have none of these/).click();
         k.querySelector('.chip-select[data-key="none"]').click();
         put(T('intake.majorSurgery'), 'no'); put(T('intake.tobacco'), 'no'); put(T('intake.allergyQuestion'), 'nkda');
+        // Answers given on a step not yet passed with Next are still there
+        // after a step back (here the step bar's "About You") and forward again.
+        $all('.kiosk-steps-item.is-done button', k)[0].click(); await settle19(3);
+        const leftMedical = /Step 1 of 5/.test(stepLabel());
         await next();
+        const medKept = leftMedical && /Step 2 of 5/.test(stepLabel())
+          && answered(fieldByLabel(body(), T('intake.underTreatment'))) === 'no' && answered(fieldByLabel(body(), T('intake.tobacco'))) === 'no'
+          && answered(fieldByLabel(body(), T('intake.majorSurgery'))) === 'no' && answered(fieldByLabel(body(), T('intake.allergyQuestion'))) === 'nkda';
+        await next();
+        hint();
         setInput(k.querySelector('.kiosk-body select'), 'never');
         k.querySelectorAll('.kiosk-body .choice-row').forEach((r) => answer(r, 'no'));
         k.querySelectorAll('.kiosk-body .highlight-field button')[3].click();
+        // The same with Back: off to Medical History and forward again, the
+        // dental answers and "What do you need today?" as they were.
+        $all('.kiosk-nav button', k)[0].click(); await settle19(3);
+        const leftDental = /Step 2 of 5/.test(stepLabel());
+        await next();
+        const dentalKept = leftDental && /Step 3 of 5/.test(stepLabel()) && k.querySelector('.kiosk-body select').value === 'never'
+          && $all('.kiosk-body .choice-row', k).every((r) => answered(r) === 'no')
+          && k.querySelectorAll('.kiosk-body .highlight-field button')[3].classList.contains('is-on');
         await next();
         const ag = k.querySelector('.big-check'); ag.checked = true;
         k.querySelector('.deemed-field .chip-btn').click();
@@ -13461,6 +13482,10 @@ process.stdin.on('end',()=>{try{hub.shutdown();}catch(_){}process.exit(0);});
         const spFull = sp.length === 1 ? db.getPatient(sp[0].id) : null;
         log(barOk && groupsOk && /^Up next: Medical History$/.test(upNext.trim()),
           'v0.0.27 kiosk: the steps are named across the top, and About You comes in six groups — name, birthday and gender first, the optional questions last with nothing required in them');
+        log(hints.length === 3 && hints.every((h) => h && !h.includes('*')),
+          'v0.0.27 kiosk: each question step opens with one line on what it is about, and says nothing about which questions are required (the * marks and the refusals say that)');
+        log(medKept && dentalKept,
+          'v0.0.27 kiosk: answers given on a step but not yet passed with Next are kept through a step back (step bar or Back) and forward again');
         log(onReview && backAbout && reviewAgain && onMedical && !!spFull && spFull.phone === '5035550127' && spFull.medical_history.tobacco === 'no'
           && (spFull.consents || []).length === 1 && spFull.consents[0].signer_name === 'Gina Stepbar',
           'v0.0.27 kiosk: a step already done (in the step bar, or a review card\'s Change) goes back to it with every answer kept, and the check-in submits once, signed');
