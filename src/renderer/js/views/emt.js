@@ -647,9 +647,6 @@ export function renderEmt(ctx, params = {}) {
     // A desk walk-in is asked the health questions here (step 2's first card).
     const walkIn = !!(p.health_at_vitals && !readOnly && p.status === 'checked_in');
     const signedOff = !!(tr.emt_signed_off && tr.route && ROUTES[tr.route]);
-    // What sign-off still waits for (the same gate as the bar's note), said
-    // only while it is so.
-    const signNeeds = [!vitalsOnFile ? 'a blood pressure or pulse' : null, p.health_pending ? 'the health questions asked' : null].filter(Boolean);
     steps = chartSteps([
       { key: 'vitals', title: 'Vitals',
         hint: readOnly ? 'The readings recorded at this visit.' : 'Enter the readings, then save them — saving asks about blood thinners if that has not been answered yet.',
@@ -662,7 +659,9 @@ export function renderEmt(ctx, params = {}) {
       { key: 'signoff', title: 'Sign off',
         hint: readOnly || signedOff ? 'Where the patient was sent.'
           : !(tr.route && ROUTES[tr.route]) ? 'Choose the station the patient goes to next — choosing it signs them off.'
-            : `Check where the patient goes next, then sign off.${signNeeds.length ? ` Sign-off needs ${signNeeds.join(', and ')}.` : ''}`,
+            // What sign-off still waits for is said by the bar's gate note,
+            // which follows the readings and the health questions as they change.
+            : 'Check where the patient goes next, then sign off.',
         kids: [nextStep] },
     ], { label: 'Vitals steps' });
     // The bar is the chart's last child rather than inside its step: a sticky
