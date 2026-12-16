@@ -200,16 +200,23 @@ export function renderCheckout(ctx, params = {}) {
     // for the survey (or its decline) exactly as before, and lives in the bar
     // at the foot of the screen, always in reach.
     const dismissed = p.status === 'dismissed';
-    const unsigned = visitComplete && !tx.provider_signature;
+    // One rule for the whole record: a patient checked out left early only
+    // when the record keeps why (the desk must give a reason to check out an
+    // unfinished visit) — as the queue's "Left" / "Left early" tag, the
+    // Dashboard and the clinic's totals read it. Checked out after a finished
+    // visit, the visit reads as finished, not as left early.
+    const leftEarly = dismissed && !!p.left_early_reason;
+    const visitDone = visitComplete || (dismissed && !leftEarly);
+    const unsigned = visitDone && !tx.provider_signature;
     const panels = recordPanels(p, id);
 
     // 1. The visit, as the chair left it — and, for an administrator, the
     // lock for a finished visit that was never locked, at the card's foot.
-    const reviewCard = el('div', { class: `card co-review ${visitComplete ? '' : 'card--alert'}`.trim() }, [
+    const reviewCard = el('div', { class: `card co-review ${visitDone ? '' : 'card--alert'}`.trim() }, [
       el('div', { class: 'card-title' }, [icon('clipboard', { size: 15 }), 'Visit review']),
       locked
         ? el('div', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Provider signed off — record locked'])
-        : visitComplete
+        : visitDone
           ? el('div', { class: 'pill pill--success' }, [el('span', { class: 'pill-dot' }), 'Visit marked complete'])
           : dismissed
             ? el('div', { class: 'banner banner--alert' }, [icon('alert', { size: 16 }), ` Left before the visit was finished${p.left_early_reason ? ' — ' + p.left_early_reason : ''}.`])
@@ -221,7 +228,7 @@ export function renderCheckout(ctx, params = {}) {
       ]),
       tx.clinical_notes ? el('div', { class: 'box', style: 'margin-top:8px' }, [el('span', { class: 'field-label' }, ['Dental notes']), el('p', {}, [tx.clinical_notes])]) : null,
       tx.provider_signature ? el('img', { class: 'sig-locked', src: tx.provider_signature })
-        : visitComplete ? el('div', { class: 'pill pill--warning', style: 'margin-top:8px' }, [el('span', { class: 'pill-dot' }), 'Not signed by the provider yet — completed to sign later']) : null,
+        : visitDone ? el('div', { class: 'pill pill--warning', style: 'margin-top:8px' }, [el('span', { class: 'pill-dot' }), 'Not signed by the provider yet — completed to sign later']) : null,
       panels.lockCtl ? el('div', { class: 'inline-row co-review-foot' }, [panels.lockCtl]) : null,
     ]);
 
@@ -271,9 +278,9 @@ export function renderCheckout(ctx, params = {}) {
     // button: what is done and what is still to do.
     const mark = (ic, text) => el('span', { class: 'co-ready-val' }, [icon(ic, { size: 15 }), text]);
     const visitRow = locked ? { value: mark('checkCircle', 'Provider signed off — record locked'), tone: 'ok' }
-      : visitComplete ? { value: mark(unsigned ? 'alert' : 'checkCircle', unsigned ? 'Visit marked complete · not signed by the provider yet' : 'Visit marked complete'), tone: unsigned ? 'warn' : 'ok' }
-        // Checked out: as the visit review above reads it, so the two
-        // never disagree on the same screen.
+      : visitDone ? { value: mark(unsigned ? 'alert' : 'checkCircle', unsigned ? 'Visit marked complete · not signed by the provider yet' : 'Visit marked complete'), tone: unsigned ? 'warn' : 'ok' }
+        // Checked out early: as the visit review above reads it, by the
+        // same rule, so the two never disagree on the same screen.
         : dismissed ? { value: mark('alert', 'Left before the visit was finished'), tone: 'warn' }
           : { value: mark('alert', p.status === 'checked_in' ? 'Not finished' : 'Not finished — if they are leaving now, check them out and say why'), tone: 'danger' };
     const readyCard = glanceCard({
@@ -303,7 +310,7 @@ export function renderCheckout(ctx, params = {}) {
         kids: [readyCard] },
     ], { label: 'Check-out steps' });
     steps.node.classList.add('co-steps');
-    steps.setState('review', { done: visitComplete });
+    steps.setState('review', { done: visitDone });
     steps.setState('survey', { done: surveyDone });
     steps.setState('checkout', { done: dismissed });
 

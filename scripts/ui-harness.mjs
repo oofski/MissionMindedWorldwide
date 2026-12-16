@@ -10532,7 +10532,29 @@ const done=(o)=>process.stdout.write('\\n@@F@@'+JSON.stringify(o),()=>process.ex
     coSt = await coStep();
     log(/^Dismissed by /.test((coSt.querySelector('.chart-actions-bar') || {}).textContent || '') && !btnSt(coSt, /^Verify & dismiss patient$/),
       'v0.0.27 check-out: a checked-out record says who dismissed them, in the bar, and offers no dismiss button');
+    // One rule for "left early" on the whole record, the one the queue's
+    // "Left" / "Left early" tag, the Dashboard and the totals use: the reason
+    // kept on the record. Checked out after a finished (unsigned) visit, the
+    // visit review and "Ready to check out?" both read it as finished.
+    const reviewOf = (v) => cardSt(v, /^Visit review/);
+    const readyVisit = (v) => { const g = cardSt(v, /^Ready to check out\?/); const dt = g && Array.from(g.querySelectorAll('dt')).find((d) => d.textContent === 'Visit'); return dt ? dt.nextElementSibling.textContent : ''; };
+    const rvSt = reviewOf(coSt);
+    log(!db.getPatient(pSt.id).left_early_reason && !!rvSt && /Visit marked complete/.test(rvSt.textContent) && !/Left before the visit was finished/.test(rvSt.textContent)
+      && !rvSt.classList.contains('card--alert') && /Not signed by the provider yet — completed to sign later/.test(rvSt.textContent)
+      && readyVisit(coSt) === 'Visit marked complete · not signed by the provider yet'
+      && coSt.querySelector('.chart-stepnav-link[data-phase="review"]').classList.contains('is-done'),
+      'v0.0.27 check-out: checked out after a finished visit, the record reads the visit as finished in both cards — never "Left before the visit was finished"');
     coSt.remove();
+    // Walt left from Treatment Waiting, with the reason kept: both cards say so.
+    const coLe = (await import('../src/renderer/js/views/checkout.js')).renderCheckout(ctxA, { id: pW.id });
+    document.body.append(coLe);
+    for (let i = 0; i < 10; i++) await tick();
+    const rvLe = reviewOf(coLe);
+    log(!!rvLe && /Left before the visit was finished — Could not wait any longer\./.test(rvLe.textContent) && rvLe.classList.contains('card--alert')
+      && !/Visit marked complete/.test(rvLe.textContent) && readyVisit(coLe) === 'Left before the visit was finished'
+      && !coLe.querySelector('.chart-stepnav-link[data-phase="review"]').classList.contains('is-done'),
+      'v0.0.27 check-out: checked out early with a reason, both cards say the patient left before the visit was finished');
+    coLe.remove();
     // Opened from the queue (a row, its "Open" button or a band scan — none of
     // them passes an id), the survey taken from the record brings the record
     // back at the step after it, with the bar's button open — not the queue,
