@@ -14578,6 +14578,91 @@ process.stdout.write('\n@@CF@@' + JSON.stringify(out), () => process.exit(0));
     }
   }
 
+  // ---- Release email (scripts/release-email.mjs): each published version
+  // emails the people in the RELEASE_EMAIL_TO secret what is new in it. The
+  // real sending is tested against a pretend mail server by
+  // scripts/test-release-email.mjs; these check what it says, that the release
+  // job sends it, and that no address or password is in this public repository.
+  {
+    const re = await import(new URL('./release-email.mjs', import.meta.url).href);
+    const wf = fs.readFileSync(new URL('../.github/workflows/build-windows.yml', import.meta.url), 'utf8');
+    const testWf = fs.readFileSync(new URL('../.github/workflows/release-email-test.yml', import.meta.url), 'utf8');
+    const scriptSrc = fs.readFileSync(new URL('./release-email.mjs', import.meta.url), 'utf8');
+    const guide = fs.readFileSync(new URL('../docs/RELEASE_EMAIL.md', import.meta.url), 'utf8');
+
+    // The notes exactly as the release job publishes them, version filled in.
+    const bodyRE = wf.split('\n');
+    const from = bodyRE.findIndex((l) => /^\s+body: \|\s*$/.test(l));
+    const to = bodyRE.findIndex((l, i) => i > from && /^\s+# latest\.yml and the blockmaps/.test(l));
+    const notesRE = bodyRE.slice(from + 1, to).join('\n').replace(/\$\{\{ needs\.windows\.outputs\.version \}\}/g, '9.9.9');
+    const pkgVer = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+    const news = re.whatsNew(notesRE);
+    log(from > 0 && to > from && news.length > 40 && news.includes(`App ${pkgVer}`) && !/\*\*|`|^#/m.test(news)
+      && !/Signing in|Username|Downloads/.test(news) && news.split('\n').length <= 62,
+      'release email: what it says is new is this build\'s "New in this build" notes (this version), as plain text, and nothing after them');
+
+    const mail = re.composeEmail({ tag: `v${pkgVer}-build.40`, url: 'https://github.com/o/r/releases/tag/x', notes: notesRE });
+    log(mail.subject === `New version of Mission Minded: v${pkgVer} (build 40)`
+      && mail.text.startsWith(`Mission Minded v${pkgVer} (build 40) has been released.`)
+      && mail.text.includes('What has changed:') && mail.text.includes(news) && mail.text.includes('https://github.com/o/r/releases/tag/x')
+      && /Update now/.test(mail.text),
+      'release email: the subject names the version and build; the body says what changed, links the release and says how laptops update');
+    const tmail = re.composeEmail({ tag: 'v1.2.3-build.4', notes: '', test: true });
+    log(tmail.subject.startsWith('[Test] ') && /Nothing new has been released/.test(tmail.text) && !/What has changed/.test(tmail.text),
+      'release email: a test is marked as one, and notes without a "New in this build" section just leave that part out');
+
+    const none = re.readConfig({});
+    const good = re.readConfig({ RELEASE_EMAIL_TO: 'a@example.org, b@example.org', SMTP_SERVER: 'smtp.example.org', SMTP_USERNAME: 'me@example.org', SMTP_PASSWORD: 'x' });
+    const bad = re.readConfig({ RELEASE_EMAIL_TO: 'not an address', SMTP_SERVER: 's', SMTP_USERNAME: 'me@example.org', SMTP_PASSWORD: 'x', SMTP_PORT: '99999' });
+    const outRE = [];
+    const codeRE = await re.main([], { RELEASE_TAG: 'v1.0.0-build.1' }, (l) => outRE.push(l));
+    log(!none.ready && none.missing.join() === 'RELEASE_EMAIL_TO,SMTP_SERVER,SMTP_USERNAME,SMTP_PASSWORD'
+      && good.ready && good.to.length === 2 && good.port === 465 && good.from === 'me@example.org'
+      && !bad.ready && bad.problems.length === 2
+      && codeRE === 0 && outRE.length === 1 && /^::notice /.test(outRE[0]),
+      'release email: with the secrets not set nothing is sent and the run says so, without failing; a wrong address or port is caught before sending');
+
+    // A server that offers no encryption never gets the password.
+    const netRE = await import('node:net');
+    const seenRE = [];
+    const srvRE = netRE.createServer((s) => {
+      s.on('error', () => {});
+      s.on('data', (d) => { for (const l of d.toString().split('\r\n').filter(Boolean)) { seenRE.push(l); if (/^EHLO/i.test(l)) s.write('250-localhost\r\n250 AUTH PLAIN LOGIN\r\n'); else if (/^QUIT/i.test(l)) s.end('221 bye\r\n'); else s.write('250 ok\r\n'); } });
+      s.write('220 localhost\r\n');
+    });
+    await new Promise((r) => srvRE.listen(0, '127.0.0.1', r));
+    let errRE = null;
+    await re.sendMail({ ...good, host: '127.0.0.1', port: srvRE.address().port, password: 'secret-pass' }, mail, { timeoutMs: 5000, allowLocalTestServer: true }).catch((e) => { errRE = e; });
+    srvRE.close();
+    log(!!errRE && /does not offer an encrypted connection/.test(errRE.message) && !seenRE.some((l) => /^AUTH|^MAIL|^RCPT|^DATA/i.test(l)),
+      'release email: a mail server that offers no encryption is never sent the password, or anything else');
+    const nodeErrRE = Object.assign(new Error('connect ECONNREFUSED 203.0.113.7:587'), { code: 'ECONNREFUSED' });
+    const certErrRE = Object.assign(new Error("Host: x. is not in the cert's altnames: DNS:mail.private-clinic.example"), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+    log(/does not offer an encrypted connection/.test(re.publicMessage(errRE))
+      && !/203\.0\.113|587/.test(re.publicMessage(nodeErrRE)) && !/private-clinic/.test(re.publicMessage(certErrRE))
+      && re.publicMessage(new TypeError('at 203.0.113.7')) === 'Sending failed (TypeError).'
+      && /^\s*console\.log\(`::warning title=Release email not sent::\$\{publicMessage\(e\)\}`\);/m.test(scriptSrc)
+      && !/scrub\(|e\.message\)?\s*\}`/.test(scriptSrc),
+      'release email: the public log only ever shows the script\'s own sentences — never Node\'s or a mail server\'s words, which can give away its address or domain');
+
+    const step = wf.slice(wf.indexOf('- name: Email the new version'));
+    const secretsRE = ['RELEASE_EMAIL_TO', 'RELEASE_EMAIL_FROM', 'SMTP_SERVER', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD'];
+    const helperRE = wf.slice(wf.indexOf('- name: Get the release email script'), wf.indexOf('- name: Email the new version'));
+    log(/- name: Publish downloadable release\n\s+id: release\n/.test(wf)
+      && wf.indexOf('- name: Get the release email script') > wf.indexOf('- name: Publish downloadable release')
+      && /continue-on-error: true/.test(step) && /continue-on-error: true/.test(helperRE) && !/setup-node/.test(helperRE)
+      && /run: node repo\/scripts\/release-email\.mjs\s*$/.test(step)
+      && /RELEASE_ID: \$\{\{ steps\.release\.outputs\.id \}\}/.test(step) && /RELEASE_URL: \$\{\{ steps\.release\.outputs\.url \}\}/.test(step)
+      && secretsRE.every((k) => step.includes(`${k}: \${{ secrets.${k} }}`) && testWf.includes(`${k}: \${{ secrets.${k} }}`))
+      && /workflow_dispatch/.test(testWf) && /--test/.test(testWf) && /RELEASE_ID: latest/.test(testWf),
+      'release email: the release job emails each published version after publishing it (a mail problem cannot fail the release), and a test run can be started by hand; all from secrets');
+    const addrRE = /[A-Za-z0-9._%+-]+@(?!example\.(?:org|com)\b)[A-Za-z0-9-]+\.[A-Za-z.]{2,}/;
+    log(![wf, testWf, scriptSrc, guide].some((t) => addrRE.test(t.replace(/noreply@anthropic\.com/g, '')))
+      && !/import .* from '(?!node:)/.test(scriptSrc) && !/require\(/.test(scriptSrc)
+      && secretsRE.every((k) => guide.includes(k)),
+      'release email: no real address is written in the repository (it is public), the script needs no package, and the guide names every secret');
+  }
+
   await tick();
   if (errors.length) errors.forEach((e) => log(false, 'RUNTIME: ' + e));
   const failed = results.filter((r) => !r[0]).length;

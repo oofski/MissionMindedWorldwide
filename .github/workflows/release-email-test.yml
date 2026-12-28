@@ -1,0 +1,33 @@
+# Sends the release email now, marked as a test, about the latest release — to
+# check the email secrets without publishing a new version. Run it from the
+# Actions tab: "Test the release email" → Run workflow. docs/RELEASE_EMAIL.md
+# says which secrets it needs.
+name: Test the release email
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  email:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the release email script
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release-email.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Email the latest version, as a test
+        env:
+          RELEASE_EMAIL_TO: ${{ secrets.RELEASE_EMAIL_TO }}
+          RELEASE_EMAIL_FROM: ${{ secrets.RELEASE_EMAIL_FROM }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          RELEASE_ID: latest
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release-email.mjs --test

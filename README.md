@@ -67,6 +67,9 @@ both on the **[Releases](../../releases)** page.
 The same files are on any successful run under **Actions → Build Desktop Apps →
 Artifacts**.
 
+Each new release can also email a short note — the version and what is new
+in it — to the people you choose: see [docs/RELEASE_EMAIL.md](docs/RELEASE_EMAIL.md).
+
 ### Getting past the "unknown publisher" warning
 
 Neither build is code-signed, so both systems will warn on first launch.

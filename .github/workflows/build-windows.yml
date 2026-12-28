@@ -209,6 +209,7 @@ jobs:
         run: ls -la dist/
 
       - name: Publish downloadable release
+        id: release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.windows.outputs.version }}-build.${{ github.run_number }}
@@ -330,3 +331,34 @@ jobs:
             dist/*.blockmap
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tells the people in the RELEASE_EMAIL_TO secret that this version is out,
+      # with the "New in this build" notes above. Who it goes to and the mail
+      # account that sends it are repository secrets — this repository is public,
+      # so none of that is written here — and docs/RELEASE_EMAIL.md says which.
+      # With them not set it sends nothing and leaves a notice. The release is
+      # already published by now, so a problem here never fails it: it shows as
+      # a warning on this run instead. (The runner's own Node.js runs it; the
+      # script needs nothing else.)
+      - name: Get the release email script
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release-email.mjs
+          sparse-checkout-cone-mode: false
+          path: repo
+
+      - name: Email the new version
+        continue-on-error: true
+        env:
+          RELEASE_EMAIL_TO: ${{ secrets.RELEASE_EMAIL_TO }}
+          RELEASE_EMAIL_FROM: ${{ secrets.RELEASE_EMAIL_FROM }}
+          SMTP_SERVER: ${{ secrets.SMTP_SERVER }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          RELEASE_TAG: v${{ needs.windows.outputs.version }}-build.${{ github.run_number }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node repo/scripts/release-email.mjs
