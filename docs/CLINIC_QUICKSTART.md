@@ -1,4 +1,4 @@
-# Mission Minded — quick start for a clinic day (app 0.0.26)
+# Mission Minded — quick start for a clinic day (app 0.0.27)
 
 The one page to hand whoever sets the laptops up. The details are in
 [CLOUD_SETUP.md](CLOUD_SETUP.md).
@@ -8,7 +8,7 @@ There are two version numbers, and they are **separate**:
 
 | What | Looks like | Where you see it |
 |---|---|---|
-| **The app** on each laptop | `0.0.26` | Bottom of the sidebar: **App 0.0.26** |
+| **The app** on each laptop | `0.0.27` | Bottom of the sidebar: **App 0.0.27** |
 | **The sync server** (internet or clinic network) | `1.10.0` | Admin → Cloud says when it needs updating |
 
 So "0.0.22" and "1.7"/"1.8"/"1.9" are not two versions of the same thing: the first
@@ -22,7 +22,7 @@ app version** — check the sidebar on each before the clinic opens.
   presses it). The records stay as they are.
 - On a Mac, download the new version from the releases page and drag it to
   Applications, replacing the old copy.
-- With no internet: put the installer on a USB stick, press the **App 0.0.26** button
+- With no internet: put the installer on a USB stick, press the **App 0.0.27** button
   (top right, or the bottom of the sidebar) and use **From USB / folder**.
 - After the app is updated, Admin → Cloud may offer **Update the sync server** —
   do that too (internet server only; it needs a Cloudflare token, as at setup).
@@ -146,6 +146,28 @@ not a UPC), never the name or date of birth.
   when the front desk confirms them, not when they filled the form in.
 - The screens refresh themselves at most every 30 seconds, and never while someone is
   typing a name, choosing from a list, or has a window open — a search is not wiped.
+
+## 6c. The station screens
+Since 0.0.27 each station's chart is a short walk-through. The questions and fields are
+the ones they were; what changed is the layout, and where some buttons sit.
+- **Numbered steps**, in the order the work is done. The **bar across the top** starts
+  with the patient's name, stays in view as you scroll and jumps to a step when tapped
+  (the names on it are below). A chart always opens at the top.
+- **Dental Triage** — Review, Examine, Treatment, Referral & notes, Sign off. Review
+  starts with **Health at a glance**; the full history is folded inside it (tap to open;
+  it can still be corrected there). *Visit & treatment plan* is now **Visit**; X-rays are
+  under **Referral & notes**; **More options** is under Sign off.
+- **Cleanings** — Review, Cleaning, Teeth, Sign off. Health at a glance first, the full
+  history open under it as before. **Save cleaning** and **Mark cleaning complete** are in
+  the bar at the foot of the screen; **Transfer to Dental Triage** stays by the status.
+- **Vitals** — Vitals, Health history (**Health questions** for a walk-in), Sign off. The
+  wristband and **Print wristband** are in the small **Wristband** chip under the status.
+- **Check-Out** — Review, Exit survey, After-care, Check out. **Verify & dismiss
+  patient** is in the bar at the foot, with the reason it is waiting beside it: tap the
+  reason to go to the exit survey. A survey taken from the record brings the record back
+  at After-care (the queue's own survey tick still goes back to the list).
+- **Check-in kiosk** — the steps are named across the top; a patient can tap a finished
+  step to go back, and nothing they answered is lost.
 
 ## 7. The exit survey is anonymous
 The answers are never saved with the patient's name or record — each laptop only adds

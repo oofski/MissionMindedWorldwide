@@ -237,45 +237,57 @@ jobs:
 
             ### New in this build
 
-            **App 0.0.26 (sync server 1.10.0 — no server update needed).**
+            **App 0.0.27 (sync server 1.10.0 — no server update needed).**
             The app and the sync server have separate version numbers: 0.0.x
             is the app, 1.x the server.
 
-            **Hygiene patients are no longer stuck at Dental Triage**
+            **Each station's chart is a short walk-through**
 
-            - A patient who needs only a cleaning is sent on with **Send to the
-              hygienist**, now beside *Move Patient to Treatment Waiting* (it
-              was under More options). Moving a cleaning-only chart to
-              Treatment Waiting no longer demands a treatment: it offers the
-              hygienist, finishing the visit there, or going back to the chart.
-            - A patient booked for a cleaning, tapped on the Dashboard, opens
-              on the **Cleanings** screen, where the cleaning is completed — not
-              on the Dental Triage chart.
+            The questions and fields are the same as before. What has changed
+            is how they are laid out, and where some buttons sit.
 
-            **Walk-ins: basic registration; the nurse asks the health questions**
+            - Dental Triage, Cleanings, Vitals and Check-Out open as numbered
+              steps, in the order the work is done. A bar across the top,
+              starting with the patient's name, stays in view as you scroll
+              and jumps to a step when tapped. A chart always opens at the top.
+            - **Dental Triage:** Review, Examine, Treatment, Referral & notes,
+              Sign off. Review starts with *Health at a glance* (allergies,
+              blood thinners, conditions, medications, consent), with the full
+              history folded inside it. *Visit & treatment plan* is now
+              *Visit*; X-rays are under Referral & notes; *More options* is
+              under Sign off.
+            - **Cleanings:** Review, Cleaning, Teeth, Sign off. Health at a
+              glance comes first, with the full history open under it, as
+              before. Save cleaning and Mark cleaning complete are in a bar at
+              the foot of the screen; Transfer to Dental Triage stays by the
+              status.
+            - **Vitals:** Vitals, Health history (*Health questions* for a
+              walk-in), Sign off. The wristband and **Print wristband** are in
+              the small *Wristband* chip under the status.
+            - **Check-Out:** Review, Exit survey, After-care, Check out.
+              **Verify & dismiss patient** is in a bar at the foot of the
+              screen, with the reason it is waiting beside it: tap the reason
+              to go to the exit survey. A survey taken from the record now
+              brings the record back at After-care, not the list.
+            - **Check-in kiosk:** the steps are named across the top, and a
+              patient can tap a finished step to go back with every answer
+              kept. About You is in six short groups, with larger fields for a
+              touch screen. Tapping Submit twice no longer registers the
+              patient twice.
 
-            - A patient registered on site (check-in screen or Returning
-              patient) gives only name, contact details, what they need today
-              and the consent. At **Vitals** they are marked **Health Qs**,
-              with **Ask now** for the medical and dental history; sign-off
-              waits until both are asked.
-            - Patients who pre-register online answer the questions
-              themselves, as before. An event can keep the whole questionnaire
-              at check-in (self-service kiosk): Admin → Events → edit →
-              *Health questions for walk-ins are asked by*.
-            - **Update the Vitals laptops first.** One still on 0.0.25 neither
-              asks the questions nor holds the sign-off.
+            **Fixed**
 
-            **A calmer screen, and who waited longest**
+            - A patient checked out after a finished visit no longer shows
+              "Left before the visit was finished". That now appears only for
+              a patient who left early, with the reason the desk gave.
 
-            - Screens refresh at most every 30 seconds, and never while
-              someone is typing a name, choosing from a list or has a window
-              open — a patient search is no longer wiped.
-            - Every queue and each Dashboard column lists the **longest wait
-              first — the top goes next**; a new patient joins at the bottom.
-              Each patient shows when they arrived and a wait timer that keeps
-              counting (amber at 30 minutes, red at an hour).
-            - Update **every** laptop, so all stations work the same way.
+            **Emails when a new version is out**
+
+            - Each new version can email a short note, with the version and
+              what is new in it, to the people you choose. It is set up once
+              in GitHub: see [Release email](${{ github.server_url }}/${{ github.repository }}/blob/main/docs/RELEASE_EMAIL.md).
+
+            Update **every** laptop, so all stations look and work the same way.
 
             ### Signing in
             Every install now comes with an administrator already set up:

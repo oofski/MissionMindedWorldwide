@@ -14648,7 +14648,7 @@ process.stdout.write('\n@@CF@@' + JSON.stringify(out), () => process.exit(0));
     const step = wf.slice(wf.indexOf('- name: Email the new version'));
     const secretsRE = ['RELEASE_EMAIL_TO', 'RELEASE_EMAIL_FROM', 'SMTP_SERVER', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD'];
     const helperRE = wf.slice(wf.indexOf('- name: Get the release email script'), wf.indexOf('- name: Email the new version'));
-    log(/- name: Publish downloadable release\n\s+id: release\n/.test(wf)
+    log(/- name: Publish downloadable release\r?\n\s+id: release\r?\n/.test(wf)
       && wf.indexOf('- name: Get the release email script') > wf.indexOf('- name: Publish downloadable release')
       && /continue-on-error: true/.test(step) && /continue-on-error: true/.test(helperRE) && !/setup-node/.test(helperRE)
       && /run: node repo\/scripts\/release-email\.mjs\s*$/.test(step)
